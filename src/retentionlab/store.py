@@ -37,7 +37,9 @@ CREATE TABLE IF NOT EXISTS users (
 
 
 def connect(path: str = ":memory:") -> sqlite3.Connection:
-    conn = sqlite3.connect(path)
+    # check_same_thread=False: the API serves from worker threads; access is
+    # read-only after seeding, and SQLite serialises writes internally.
+    conn = sqlite3.connect(path, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.executescript(SCHEMA)
     return conn
