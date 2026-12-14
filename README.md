@@ -1,0 +1,126 @@
+# RetentionLab
+
+**Know whether users stay, where they drop off, and whether a change actually worked.**
+
+RetentionLab is a product analytics pipeline: it ingests raw product events,
+cleans and models them, and answers the three questions every product team
+asks — *are cohorts retaining, where does the funnel leak, and did the
+experiment move the metric?* Cohort retention matrices, funnel conversion,
+DAU/WAU/MAU stickiness, revenue/ARPU, and A/B test statistics implemented
+from scratch, served through a FastAPI dashboard and a one-command CLI report.
+
+> **Honest data note:** the demo dataset is **synthetic** — a seeded
+> generator with stated assumptions and a planted experiment effect. It
+> mimics the shape of real event data (duplicates, late arrivals,
+> out-of-order delivery, retention decay) so the pipeline can be exercised
+> and tested. No number here describes a real business.
+
+## Demo (30 seconds)
+
+```bash
+pip install -e .
+python -m retentionlab demo
+```
+
+Real captured output (seed 42, 4,000 synthetic users, 12 weeks):
+
+```
+Ingestion: received=25822 inserted=25560 duplicates=262 late=530 rejected=0
+
+Cohort retention (% of cohort with a session that week)
+2026-09-07  users=237   W0 45.1  W1 58.6  W2 51.5  W4 35.0  W8 12.2  W11 6.3
+2026-09-14  users=251   W0 48.6  W1 58.2  W2 56.6  W4 39.4  W8 17.1
+... (12 weekly cohorts; unelapsed weeks shown as —, never 0%)
+
+Funnel: signup 3999 (100%) -> activate 2595 (64.9%) -> purchase 763 (19.1%)
+Engagement: DAU 162, WAU 1250, MAU 2212, stickiness 0.073
+Revenue: $32,128.57, ARPU $8.03, ARPPU $42.11
+
+A/B test (activation): A 61.1% vs B 68.6%, diff +7.48%
+  (95% CI +4.53% to +10.43%), relative lift +12.2%, z=4.95, p=7.3e-07
+```
+
+Dashboard + API:
+
+```bash
+uvicorn retentionlab.api:app --app-dir src   # http://127.0.0.1:8000
+```
+
+Endpoints: `/metrics/cohorts`, `/metrics/funnel`, `/metrics/engagement`,
+`/metrics/revenue`, `/metrics/experiment`, `/health`. The dashboard is one
+static page with hand-rolled inline SVG — no CDN, works offline.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    G[Event generator<br/>seeded, synthetic] -->|raw stream:<br/>dupes, late, shuffled| I[Ingestion<br/>validate · dedupe · flag late]
+    I --> E[(events fact table<br/>SQLite)]
+    I --> U[(users dimension<br/>cohort week, variant)]
+    E --> A[Analytics SQL<br/>cohorts · funnel · DAU/WAU/MAU · revenue]
+    U --> A
+    A --> S[A/B statistics<br/>z-test · CI · power · peeking]
+    A --> R[CLI markdown report]
+    A --> F[FastAPI + dashboard]
+    S --> R
+    S --> F
+```
+
+Design choices that matter:
+
+- **Idempotent ingestion.** `event_id` primary key + `INSERT OR IGNORE`:
+  rerunning the pipeline inserts nothing twice. Bad rows are rejected with
+  counted reasons, never silently dropped. Late events (>48h) are accepted
+  and flagged — event time drives metrics, arrival time drives data quality.
+- **Modeled, not just stored.** A `users` dimension (cohort week = Monday of
+  signup week, experiment variant, activation time) is rebuilt from events
+  after each ingest, so it cannot drift from the fact table.
+- **Metric definitions are explicit.** Retained = ≥1 session that week;
+  unelapsed cohort weeks report `—`, not 0%; experiment denominators count
+  everyone randomised, not just users who came back.
+- **Statistics from scratch.** Two-proportion z-test (pooled SE for the
+  test, unpooled for the CI), inverse normal CDF via rational approximation
+  + Newton refinement, sample-size/power planning, and a sequential-peeking
+  warning. Pinned against published calculator values in tests.
+- **Zero-infrastructure core.** Generator, ingestion, analytics, and stats
+  are Python stdlib + SQLite; FastAPI is only the serving layer. Every query
+  is plain SQL that ports to Postgres/DuckDB.
+
+## What this demonstrates (mapped to data-role job descriptions)
+
+| JD ask | Where it lives here |
+|---|---|
+| SQL for product analytics | `analytics.py` — cohort matrix, funnel, DAU/WAU/MAU, ARPU in plain SQL |
+| Python data pipelines / ETL | `generator.py` → `ingestion.py` → modeled tables, idempotent reruns |
+| Data modeling | Events fact table + users dimension, cohort-week derivation |
+| Data quality | Schema validation with rejection reasons, dedupe, late-event flagging |
+| Experimentation / A/B testing | `stats.py` — z-test, CIs, power/sample-size, peeking guardrails |
+| Metrics & product sense | Retention vs. partial-week effects, stickiness, funnel drop-off |
+| Dashboards / reporting | FastAPI endpoints, SVG dashboard, markdown report generator |
+| Testing & CI | Hand-computed fixture tests, known-value stats tests, GitHub Actions |
+
+## Tests
+
+```bash
+pip install -e ".[dev]" && pytest -q
+```
+
+Cohort/funnel/revenue numbers are asserted against a hand-computed fixture;
+statistics against published values (e.g. 100/1000 vs 130/1000 → z=2.103,
+p=0.0355; baseline 10% + 2-point MDE → 3,841 users/group at 80% power).
+
+## Limitations (stated plainly)
+
+- Demo data is synthetic with assumed behaviour parameters; the pipeline is
+  the product, not the numbers.
+- SQLite, single-node: right for a portfolio/demo, not a warehouse. The SQL
+  is written to port, but there is no partitioning, orchestration, or
+  incremental modeling yet (dbt/Airflow would be the next step at scale).
+- A/B module covers binary metrics; no CUPED, ratio metrics, or sequential
+  alpha-spending boundaries yet — peeking is warned about, not solved.
+- Week-0 retention reads low because late-week signups have a partial first
+  week; a day-0-anchored cohort view would complement the calendar view.
+
+## License
+
+MIT
