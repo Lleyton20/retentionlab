@@ -1,0 +1,34 @@
+from fastapi.testclient import TestClient
+
+from retentionlab.api import app
+
+client = TestClient(app)
+
+
+def test_health_labels_synthetic():
+    body = client.get("/health").json()
+    assert body == {"status": "ok", "data": "synthetic"}
+
+
+def test_metric_endpoints():
+    cohorts = client.get("/metrics/cohorts").json()
+    assert len(cohorts) == 12
+    assert cohorts[0]["retention"][0] > cohorts[0]["retention"][11]
+
+    funnel = client.get("/metrics/funnel").json()
+    assert [s["step"] for s in funnel] == ["signup", "activate", "purchase"]
+
+    eng = client.get("/metrics/engagement").json()
+    assert eng["mau"] >= eng["wau"] >= eng["dau"] > 0
+
+    exp = client.get("/metrics/experiment").json()
+    assert exp["treatment_rate"] > exp["control_rate"]
+    assert exp["ci"][0] < exp["absolute_diff"] < exp["ci"][1]
+
+
+def test_dashboard_renders():
+    page = client.get("/")
+    assert page.status_code == 200
+    assert "RetentionLab" in page.text
+    assert "synthetic" in page.text
+    assert "<svg" in page.text
