@@ -1,0 +1,85 @@
+"""Markdown report rendering from analytics results."""
+
+from __future__ import annotations
+
+import sqlite3
+
+from . import analytics
+from .stats import peeking_warning, sample_size_per_group, two_proportion_ztest
+
+
+def experiment_result(conn: sqlite3.Connection) -> dict:
+    counts = analytics.experiment_counts(conn, "activate")
+    a, b = counts["A"], counts["B"]
+    result = two_proportion_ztest(a["converted"], a["assigned"],
+                                  b["converted"], b["assigned"])
+    return {"counts": counts, "result": result}
+
+
+def render_markdown(conn: sqlite3.Connection, ingest_summary: str = "") -> str:
+    cohorts = analytics.cohort_retention(conn)
+    funnel = analytics.funnel(conn)
+    engagement = analytics.engagement(conn)
+    revenue = analytics.revenue(conn)
+    exp = experiment_result(conn)
+    r = exp["result"]
+
+    lines = [
+        "# RetentionLab report",
+        "",
+        "> Data is **synthetic** (seeded generator, planted effects). "
+        "Numbers demonstrate the pipeline, not a real business.",
+        "",
+    ]
+    if ingest_summary:
+        lines += [f"Ingestion: `{ingest_summary}`", ""]
+
+    lines += ["## Cohort retention (% of cohort with a session that week)", ""]
+    header = "| Cohort | Users | " + " | ".join(
+        f"W{w}" for w in range(12)) + " |"
+    lines += [header, "|" + "---|" * 14]
+    for cohort in cohorts:
+        cells = ["—" if v is None else f"{v:.1f}" for v in cohort["retention"]]
+        lines.append(f"| {cohort['cohort_week']} | {cohort['users']} | "
+                     + " | ".join(cells) + " |")
+    lines += ["", "— = week has not fully elapsed yet (not 0%).", ""]
+
+    lines += ["## Funnel", "",
+              "| Step | Users | From start | From previous | Drop-off |",
+              "|---|---|---|---|---|"]
+    for step in funnel:
+        prev = "—" if step["conversion_from_previous"] is None \
+            else f"{step['conversion_from_previous']:.1f}%"
+        drop = "—" if step["drop_off"] is None else str(step["drop_off"])
+        lines.append(f"| {step['step']} | {step['users']} | "
+                     f"{step['conversion_from_start']:.1f}% | {prev} | {drop} |")
+
+    lines += ["", "## Engagement", "",
+              f"As of {engagement['as_of']}: DAU {engagement['dau']}, "
+              f"WAU {engagement['wau']}, MAU {engagement['mau']}, "
+              f"stickiness (DAU/MAU) {engagement['stickiness']}.",
+              "", "## Revenue", "",
+              f"Total ${revenue['total_revenue']:,.2f} from "
+              f"{revenue['purchases']} purchases by {revenue['paying_users']} "
+              f"paying users ({revenue['payer_conversion_pct']}% of signups). "
+              f"ARPU ${revenue['arpu']}, ARPPU ${revenue['arppu']}, "
+              f"average order ${revenue['avg_order_value']}.",
+              "", "## A/B test: activation rate", "",
+              f"Control A: {exp['counts']['A']['converted']}/"
+              f"{exp['counts']['A']['assigned']} = {r.control_rate:.1%}. "
+              f"Treatment B: {exp['counts']['B']['converted']}/"
+              f"{exp['counts']['B']['assigned']} = {r.treatment_rate:.1%}.",
+              f"Absolute diff {r.absolute_diff:+.2%} "
+              f"(95% CI {r.ci_low:+.2%} to {r.ci_high:+.2%}), "
+              f"relative lift {r.relative_lift_pct:+.1f}%, "
+              f"z={r.z_statistic:.2f}, p={r.p_value:.4g}.",
+              f"**Verdict:** {r.verdict()}",
+              "",
+              f"Planning: detecting a 2-point lift on a "
+              f"{r.control_rate:.0%} baseline at 80% power needs "
+              f"{sample_size_per_group(r.control_rate, 0.02):,} users/group. "
+              f"Peeking daily for 10 days would inflate the false-positive "
+              f"rate to ~{peeking_warning(10)['approx_false_positive_rate']:.0%} "
+              f"at nominal 5% — pre-register and analyse once.",
+              ""]
+    return "\n".join(lines)
