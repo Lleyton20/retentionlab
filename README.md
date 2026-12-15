@@ -32,6 +32,11 @@ Cohort retention (% of cohort with a session that week)
 2026-09-14  users=251   W0 48.6  W1 58.2  W2 56.6  W4 39.4  W8 17.1
 ... (12 weekly cohorts; unelapsed weeks shown as —, never 0%)
 
+Day-anchored retention (exact day since signup, per-day censoring):
+  D0 9.7  D1 25.3  D3 23.9  D7 20.4  D14 14.6  D30 7.1  D60 2.3
+  (D1 > D0 because activation takes hours — the first session often
+  lands the next day; the calendar W0 above mixes both effects)
+
 Funnel: signup 3999 (100%) -> activate 2595 (64.9%) -> purchase 763 (19.1%)
 Engagement: DAU 162, WAU 1250, MAU 2212, stickiness 0.073
 Revenue: $32,128.57, ARPU $8.03, ARPPU $42.11
@@ -46,7 +51,8 @@ Dashboard + API:
 uvicorn retentionlab.api:app --app-dir src   # http://127.0.0.1:8000
 ```
 
-Endpoints: `/metrics/cohorts`, `/metrics/funnel`, `/metrics/engagement`,
+Endpoints: `/metrics/cohorts`, `/metrics/retention-anchored`,
+`/metrics/funnel`, `/metrics/engagement`,
 `/metrics/revenue`, `/metrics/experiment`, `/health`. The dashboard is one
 static page with hand-rolled inline SVG — no CDN, works offline.
 
@@ -90,7 +96,7 @@ Design choices that matter:
 
 | JD ask | Where it lives here |
 |---|---|
-| SQL for product analytics | `analytics.py` — cohort matrix, funnel, DAU/WAU/MAU, ARPU in plain SQL |
+| SQL for product analytics | `analytics.py` — cohort matrix, day-anchored retention with censoring, funnel, DAU/WAU/MAU, ARPU in plain SQL |
 | Python data pipelines / ETL | `generator.py` → `ingestion.py` → modeled tables, idempotent reruns |
 | Data modeling | Events fact table + users dimension, cohort-week derivation |
 | Data quality | Schema validation with rejection reasons, dedupe, late-event flagging |
@@ -119,7 +125,10 @@ p=0.0355; baseline 10% + 2-point MDE → 3,841 users/group at 80% power).
 - A/B module covers binary metrics; no CUPED, ratio metrics, or sequential
   alpha-spending boundaries yet — peeking is warned about, not solved.
 - Week-0 retention reads low because late-week signups have a partial first
-  week; a day-0-anchored cohort view would complement the calendar view.
+  week; the day-anchored view (`/metrics/retention-anchored`) complements
+  it, but is exact-day ("classic") retention — a range/rolling variant
+  (active any day in D0–D7) would read higher and answer a different
+  question.
 
 ## License
 

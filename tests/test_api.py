@@ -18,6 +18,14 @@ def test_metric_endpoints():
     funnel = client.get("/metrics/funnel").json()
     assert [s["step"] for s in funnel] == ["signup", "activate", "purchase"]
 
+    anchored = client.get("/metrics/retention-anchored").json()
+    assert anchored["offsets_days"] == [0, 1, 3, 7, 14, 30, 60]
+    assert anchored["users"] > 0
+    assert anchored["retention"][0] is not None
+    # Later offsets can only have fewer or equal eligible users.
+    assert anchored["eligible_users"] == sorted(
+        anchored["eligible_users"], reverse=True)
+
     eng = client.get("/metrics/engagement").json()
     assert eng["mau"] >= eng["wau"] >= eng["dau"] > 0
 

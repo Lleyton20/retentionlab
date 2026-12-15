@@ -68,6 +68,41 @@ def cohort_retention(conn: sqlite3.Connection, max_week: int = 11) -> list[dict]
     return result
 
 
+def anchored_retention(conn: sqlite3.Connection,
+                       offsets: tuple[int, ...] = (0, 1, 3, 7, 14, 30, 60)) -> dict:
+    """Classic (exact-day) retention anchored to each user's signup day.
+
+    The calendar cohort matrix anchors everyone to a Monday, so a Friday
+    signup gets a 3-day "week 0" — the partial-week effect that makes W0
+    read low. This view anchors to the signup day itself: retained at
+    day N means the user had >=1 session on exactly signup_date + N days.
+
+    Censoring is per offset: a user counts in day N's denominator only
+    once that day has fully elapsed (signup_date + N <= latest event
+    date). Days nobody has reached yet report None, never 0%.
+    """
+    latest = conn.execute("SELECT MAX(date(occurred_at)) FROM events").fetchone()[0]
+    users = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+    retention, retained_counts, eligible_counts = [], [], []
+    for offset in offsets:
+        eligible = conn.execute("""
+            SELECT COUNT(*) FROM users
+            WHERE date(signed_up_at, '+' || ? || ' days') <= date(?)
+        """, (offset, latest)).fetchone()[0] if latest else 0
+        retained = conn.execute("""
+            SELECT COUNT(DISTINCT u.user_id) FROM users u
+            JOIN events e ON e.user_id = u.user_id AND e.event_type = 'session'
+            WHERE date(e.occurred_at) = date(u.signed_up_at, '+' || ? || ' days')
+              AND date(u.signed_up_at, '+' || ? || ' days') <= date(?)
+        """, (offset, offset, latest)).fetchone()[0] if latest else 0
+        eligible_counts.append(eligible)
+        retained_counts.append(retained)
+        retention.append(round(100 * retained / eligible, 1) if eligible else None)
+    return {"as_of": latest, "users": users,
+            "offsets_days": list(offsets), "retention": retention,
+            "retained": retained_counts, "eligible_users": eligible_counts}
+
+
 def funnel(conn: sqlite3.Connection) -> list[dict]:
     steps = ["signup", "activate", "purchase"]
     counts = {}

@@ -45,6 +45,11 @@ def cohorts() -> list[dict]:
     return analytics.cohort_retention(get_conn())
 
 
+@app.get("/metrics/retention-anchored")
+def retention_anchored() -> dict:
+    return analytics.anchored_retention(get_conn())
+
+
 @app.get("/metrics/funnel")
 def funnel() -> list[dict]:
     return analytics.funnel(get_conn())
@@ -91,6 +96,14 @@ def _cohort_table(conn: sqlite3.Connection) -> str:
     header = "".join(f"<th>W{w}</th>" for w in range(12))
     return (f"<table><tr><th>Cohort</th><th>Users</th>{header}</tr>"
             + "".join(rows) + "</table>")
+
+
+def _anchored_line(conn: sqlite3.Connection) -> str:
+    anchored = analytics.anchored_retention(conn)
+    parts = []
+    for day, value in zip(anchored["offsets_days"], anchored["retention"]):
+        parts.append(f"D{day}: {'—' if value is None else f'{value:.1f}%'}")
+    return " · ".join(parts)
 
 
 def _funnel_svg(conn: sqlite3.Connection) -> str:
@@ -140,6 +153,8 @@ funnel, engagement, revenue, and an A/B test with a planted effect.</p>
 p={r.p_value:.4g}</div>
 </div>
 <h2>Cohort retention (% active)</h2>{_cohort_table(conn)}
+<h2>Day-anchored retention (exact day since signup)</h2>
+<p>{_anchored_line(conn)}</p>
 <h2>Funnel</h2>{_funnel_svg(conn)}
 <p>{html.escape(r.verdict())}</p>
 </body></html>"""

@@ -44,6 +44,19 @@ def render_markdown(conn: sqlite3.Connection, ingest_summary: str = "") -> str:
                      + " | ".join(cells) + " |")
     lines += ["", "— = week has not fully elapsed yet (not 0%).", ""]
 
+    anchored = analytics.anchored_retention(conn)
+    lines += ["## Day-anchored retention (exact day since signup)", "",
+              "Anchored to each user's own signup day, so no partial first "
+              "week. A user counts only once that day has fully elapsed.",
+              "",
+              "| Day | " + " | ".join(f"D{d}" for d in anchored["offsets_days"]) + " |",
+              "|" + "---|" * (len(anchored["offsets_days"]) + 1),
+              "| Retained % | " + " | ".join(
+                  "—" if v is None else f"{v:.1f}" for v in anchored["retention"]) + " |",
+              "| Eligible users | " + " | ".join(
+                  str(n) for n in anchored["eligible_users"]) + " |",
+              ""]
+
     lines += ["## Funnel", "",
               "| Step | Users | From start | From previous | Drop-off |",
               "|---|---|---|---|---|"]

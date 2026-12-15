@@ -66,10 +66,30 @@ stronger correctness story than unverifiable real data.
   somewhat less, still far above 5%). The module warns and gives the
   Bonferroni fix; proper alpha-spending is named as future work.
 
+## Day-anchored retention (added after the calendar cohorts)
+
+- **Why a second view:** the calendar matrix anchors everyone to a Monday,
+  so week 0 is 1–7 days long depending on signup day — that is why W0
+  (~45%) reads below W1 (~58%). Anchoring to each user's own signup day
+  removes the artefact: retained at day N = a session on exactly
+  signup_date + N (classic exact-day retention, stated plainly — a range
+  variant would answer a different question and read higher).
+- **Censoring is per offset.** A user enters day N's denominator only
+  once that day has fully elapsed (signup_date + N ≤ latest event date);
+  unreached days are `—`, never 0%. In the demo this is visible: D60 has
+  924 eligible users of 3,999, because only early cohorts have lived 60
+  days. Using all 3,999 as every denominator would manufacture a fake
+  late-retention crash — the same lie as unelapsed cohort weeks, one
+  level down.
+- **The demo's D1 (25.3%) beats D0 (9.7%)** and that is real signal, not
+  a bug: activation takes hours (mean ~6h in the generator), so the
+  first session often lands the day after signup. Reading that correctly
+  is the point of having both views.
+
 ## What I would do next at scale
 
 dbt models + Airflow scheduling, warehouse (DuckDB/Postgres) with
 partitioned events, CUPED variance reduction and ratio-metric delta method
-for experiments, day-0-anchored retention alongside calendar cohorts, and
-segment breakdowns (platform, acquisition channel) with Simpson's-paradox
-checks before trusting any aggregate lift.
+for experiments, a range/rolling retention variant alongside the two
+existing views, and segment breakdowns (platform, acquisition channel)
+with Simpson's-paradox checks before trusting any aggregate lift.

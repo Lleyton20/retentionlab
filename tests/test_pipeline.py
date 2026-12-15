@@ -65,6 +65,20 @@ def test_cohort_retention_hand_computed(conn):
     assert cohorts[0]["retention"][3] is None  # not elapsed, not 0
 
 
+def test_anchored_retention_hand_computed(conn):
+    # Sessions by signup-relative day (latest event date 2026-09-27):
+    #  u1 (signup 09-07): D0, D8, D15 · u2 (09-08): D1, D19
+    #  u3 (09-13): D0, D10 · u4 (09-09): none
+    anchored = analytics.anchored_retention(conn, offsets=(0, 1, 7, 14, 30))
+    assert anchored["users"] == 4
+    assert anchored["retention"][:4] == [50.0, 25.0, 0.0, 0.0]
+    assert anchored["retained"][:4] == [2, 1, 0, 0]
+    assert anchored["eligible_users"][:4] == [4, 4, 4, 4]
+    # Day 30 has not elapsed for anyone: censored, not 0%.
+    assert anchored["eligible_users"][4] == 0
+    assert anchored["retention"][4] is None
+
+
 def test_funnel_hand_computed(conn):
     steps = {s["step"]: s for s in analytics.funnel(conn)}
     assert steps["signup"]["users"] == 4
