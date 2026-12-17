@@ -86,10 +86,39 @@ stronger correctness story than unverifiable real data.
   first session often lands the day after signup. Reading that correctly
   is the point of having both views.
 
+## CUPED variance reduction (added after the basic A/B module)
+
+- **The idea (Deng, Xu, Kohavi & Walker, 2013):** if each user has a
+  covariate X measured *before* randomisation that correlates with the
+  outcome Y, analyse Y_adj = Y − θ(X − mean X) with θ = Cov(Y,X)/Var(X)
+  instead of Y. The part of Y's noise that X explains is subtracted out,
+  so the confidence interval narrows by roughly the squared correlation
+  — the same effect is detectable with fewer users.
+- **Why it stays unbiased:** randomisation makes E[X] equal in both
+  groups, so E[Y_adj] still differs only by the treatment effect.
+  Centring on the *pooled* mean preserves the overall outcome mean
+  exactly (the adjustments sum to zero — pinned by a test).
+- **θ is estimated once, pooled, never per group.** Per-group θs would
+  re-centre each group on itself and shrink a real effect toward zero.
+- **The validity condition is the interview answer:** X must be
+  pre-experiment. A covariate measured after assignment can itself be
+  changed by the treatment, and adjusting for it would absorb part of
+  the effect and bias the estimate. The code cannot detect when X was
+  measured, so the contract is stated in the docstring, not hidden.
+- **Honest scope:** the demo experiment does *not* use CUPED — its users
+  are randomised at signup and have no pre-period, so there is no real
+  covariate to adjust with. CUPED is verified instead on hand-computed
+  fixtures (Y = 2X → θ = 2; X = Y → variance falls 100% and the diff is
+  exactly 0) and a seeded simulation (Y = 0.8X + noise, +0.5 effect:
+  θ ≈ 0.8 recovered, effect recovered, pooled within-group variance
+  cut by more than 40%, CI narrower than the raw test's).
+- A constant covariate returns θ = 0 (no adjustment) instead of dividing
+  by zero — a covariate with no variation explains nothing.
+
 ## What I would do next at scale
 
 dbt models + Airflow scheduling, warehouse (DuckDB/Postgres) with
-partitioned events, CUPED variance reduction and ratio-metric delta method
-for experiments, a range/rolling retention variant alongside the two
-existing views, and segment breakdowns (platform, acquisition channel)
-with Simpson's-paradox checks before trusting any aggregate lift.
+partitioned events, ratio-metric delta method for experiments, a
+range/rolling retention variant alongside the two existing views, and
+segment breakdowns (platform, acquisition channel) with
+Simpson's-paradox checks before trusting any aggregate lift.

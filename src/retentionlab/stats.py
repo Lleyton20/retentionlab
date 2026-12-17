@@ -7,8 +7,9 @@ results against published calculator values.
 
 Covered: two-proportion z-test (pooled SE for the test, unpooled SE for the
 confidence interval — the standard pairing), relative lift, sample-size /
-power planning, and a sequential-peeking warning, because checking a test
-daily until it "turns significant" is how false positives ship.
+power planning, a sequential-peeking warning, because checking a test
+daily until it "turns significant" is how false positives ship, and CUPED
+variance reduction for experiments that have a pre-experiment covariate.
 """
 
 from __future__ import annotations
@@ -134,6 +135,150 @@ def power_for_sample(baseline_rate: float, minimum_detectable_effect: float,
     se_alt = math.sqrt((p1 * (1 - p1) + p2 * (1 - p2)) / n_per_group)
     z_beta = (minimum_detectable_effect - z_alpha * se_null) / se_alt
     return norm_cdf(z_beta)
+
+
+def _mean(values: list[float]) -> float:
+    return sum(values) / len(values)
+
+
+def _sample_variance(values: list[float], mean: float) -> float:
+    return sum((v - mean) ** 2 for v in values) / (len(values) - 1)
+
+
+def cuped_theta(outcomes: list[float], covariate: list[float]) -> float:
+    """CUPED coefficient theta = Cov(Y, X) / Var(X), pooled over all users.
+
+    The ddof cancels in the ratio, so sample vs population moments give
+    the same theta. A constant covariate carries no information about the
+    outcome, so theta is 0 (no adjustment) rather than a division by zero.
+    """
+    if len(outcomes) != len(covariate):
+        raise ValueError("outcomes and covariate must have the same length")
+    if len(outcomes) < 2:
+        raise ValueError("need at least 2 observations")
+    if not all(math.isfinite(v) for v in (*outcomes, *covariate)):
+        raise ValueError("outcomes and covariate must be finite numbers")
+    mean_y, mean_x = _mean(outcomes), _mean(covariate)
+    var_x = sum((x - mean_x) ** 2 for x in covariate)
+    if var_x == 0:
+        return 0.0
+    cov = sum((y - mean_y) * (x - mean_x)
+              for y, x in zip(outcomes, covariate))
+    return cov / var_x
+
+
+def cuped_adjust(outcomes: list[float], covariate: list[float],
+                 theta: float, covariate_mean: float) -> list[float]:
+    """Y_adj = Y - theta * (X - mean(X)) for each user.
+
+    Centring on the pooled covariate mean keeps the adjusted values on
+    the outcome's original scale and preserves the overall mean exactly:
+    the adjustments sum to zero over the pooled sample.
+    """
+    if len(outcomes) != len(covariate):
+        raise ValueError("outcomes and covariate must have the same length")
+    return [y - theta * (x - covariate_mean)
+            for y, x in zip(outcomes, covariate)]
+
+
+@dataclass
+class CUPEDResult:
+    theta: float
+    covariate_mean: float
+    control_rate: float           # adjusted control mean
+    treatment_rate: float         # adjusted treatment mean
+    absolute_diff: float          # adjusted treatment - control
+    raw_absolute_diff: float      # unadjusted, for comparison
+    z_statistic: float
+    p_value: float                # two-sided
+    ci_low: float                 # CI for the adjusted absolute_diff
+    ci_high: float
+    variance_reduction_pct: float  # pooled within-group variance, adj vs raw
+    alpha: float
+    significant: bool
+
+    def verdict(self) -> str:
+        direction = "higher" if self.absolute_diff > 0 else "lower"
+        if self.significant:
+            return (f"After CUPED adjustment, treatment is significantly "
+                    f"{direction} (p={self.p_value:.4g} < alpha={self.alpha}).")
+        return (f"After CUPED adjustment, no significant difference "
+                f"(p={self.p_value:.4g} >= alpha={self.alpha}).")
+
+
+def cuped_ab_test(control_outcomes: list[float], control_covariate: list[float],
+                  treatment_outcomes: list[float],
+                  treatment_covariate: list[float],
+                  alpha: float = 0.05) -> CUPEDResult:
+    """A/B test with CUPED (Controlled-experiment Using Pre-Experiment Data).
+
+    Deng, Xu, Kohavi & Walker (2013): if each user has a covariate X
+    measured *before* randomisation (so treatment cannot have affected
+    it) that correlates with the outcome Y, subtracting
+    theta * (X - mean(X)) from Y removes the part of Y's variance that X
+    explains without biasing the treatment estimate — randomisation
+    makes E[X] equal across groups, so E[Y_adj] still differs only by
+    the treatment effect. The payoff is a narrower CI at the same sample
+    size: variance falls by roughly the squared correlation.
+
+    Validity conditions, stated plainly because violating them silently
+    biases the result: X must be pre-experiment (a post-treatment X can
+    absorb part of the effect), and theta is estimated once from the
+    pooled sample, never per group (per-group thetas would re-centre
+    each group on itself and shrink a real effect toward zero).
+
+    The test on adjusted values is a two-sample z-test with unpooled
+    (Welch-style) standard error, because adjusted outcomes are
+    continuous rather than Bernoulli.
+    """
+    groups = (control_outcomes, control_covariate,
+              treatment_outcomes, treatment_covariate)
+    if any(len(g) < 2 for g in groups):
+        raise ValueError("each group needs at least 2 observations")
+    if len(control_outcomes) != len(control_covariate) \
+            or len(treatment_outcomes) != len(treatment_covariate):
+        raise ValueError("each group's outcomes and covariate must align")
+    pooled_y = [*control_outcomes, *treatment_outcomes]
+    pooled_x = [*control_covariate, *treatment_covariate]
+    theta = cuped_theta(pooled_y, pooled_x)
+    covariate_mean = _mean(pooled_x)
+
+    adj_c = cuped_adjust(control_outcomes, control_covariate,
+                         theta, covariate_mean)
+    adj_t = cuped_adjust(treatment_outcomes, treatment_covariate,
+                         theta, covariate_mean)
+    mean_c, mean_t = _mean(adj_c), _mean(adj_t)
+    diff = mean_t - mean_c
+    raw_diff = _mean(treatment_outcomes) - _mean(control_outcomes)
+
+    var_c = _sample_variance(adj_c, mean_c)
+    var_t = _sample_variance(adj_t, mean_t)
+    se = math.sqrt(var_c / len(adj_c) + var_t / len(adj_t))
+    z = diff / se if se else 0.0
+    p_value = 2 * (1 - norm_cdf(abs(z)))
+    margin = norm_ppf(1 - alpha / 2) * se
+
+    # Pooled within-group variance, adjusted vs raw: the honest measure
+    # of what CUPED bought (between-group differences are the effect,
+    # not noise, so they stay out of both sides).
+    def pooled_var(groups_adj, groups_raw, adj: bool) -> float:
+        num, den = 0.0, 0
+        for values in (groups_adj if adj else groups_raw):
+            num += (len(values) - 1) * _sample_variance(values, _mean(values))
+            den += len(values) - 1
+        return num / den
+
+    raw_var = pooled_var(None, (control_outcomes, treatment_outcomes), False)
+    adj_var = pooled_var((adj_c, adj_t), None, True)
+    reduction = round(100 * (1 - adj_var / raw_var), 2) if raw_var else 0.0
+
+    return CUPEDResult(
+        theta=theta, covariate_mean=covariate_mean,
+        control_rate=mean_c, treatment_rate=mean_t, absolute_diff=diff,
+        raw_absolute_diff=raw_diff, z_statistic=z, p_value=p_value,
+        ci_low=diff - margin, ci_high=diff + margin,
+        variance_reduction_pct=reduction, alpha=alpha,
+        significant=p_value < alpha)
 
 
 def peeking_warning(looks: int, alpha: float = 0.05) -> dict:

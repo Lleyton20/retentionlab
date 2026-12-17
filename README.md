@@ -86,8 +86,10 @@ Design choices that matter:
   everyone randomised, not just users who came back.
 - **Statistics from scratch.** Two-proportion z-test (pooled SE for the
   test, unpooled for the CI), inverse normal CDF via rational approximation
-  + Newton refinement, sample-size/power planning, and a sequential-peeking
-  warning. Pinned against published calculator values in tests.
+  + Newton refinement, sample-size/power planning, a sequential-peeking
+  warning, and CUPED variance reduction (pooled theta, pre-experiment
+  covariate only). Pinned against published calculator values and
+  hand-computed fixtures in tests.
 - **Zero-infrastructure core.** Generator, ingestion, analytics, and stats
   are Python stdlib + SQLite; FastAPI is only the serving layer. Every query
   is plain SQL that ports to Postgres/DuckDB.
@@ -100,7 +102,7 @@ Design choices that matter:
 | Python data pipelines / ETL | `generator.py` → `ingestion.py` → modeled tables, idempotent reruns |
 | Data modeling | Events fact table + users dimension, cohort-week derivation |
 | Data quality | Schema validation with rejection reasons, dedupe, late-event flagging |
-| Experimentation / A/B testing | `stats.py` — z-test, CIs, power/sample-size, peeking guardrails |
+| Experimentation / A/B testing | `stats.py` — z-test, CIs, power/sample-size, peeking guardrails, CUPED variance reduction |
 | Metrics & product sense | Retention vs. partial-week effects, stickiness, funnel drop-off |
 | Dashboards / reporting | FastAPI endpoints, SVG dashboard, markdown report generator |
 | Testing & CI | Hand-computed fixture tests, known-value stats tests, GitHub Actions |
@@ -122,8 +124,12 @@ p=0.0355; baseline 10% + 2-point MDE → 3,841 users/group at 80% power).
 - SQLite, single-node: right for a portfolio/demo, not a warehouse. The SQL
   is written to port, but there is no partitioning, orchestration, or
   incremental modeling yet (dbt/Airflow would be the next step at scale).
-- A/B module covers binary metrics; no CUPED, ratio metrics, or sequential
-  alpha-spending boundaries yet — peeking is warned about, not solved.
+- A/B module covers binary metrics plus CUPED for continuous/binary
+  outcomes. CUPED (`stats.cuped_ab_test`) is library-level, not applied to
+  the demo experiment: demo users are randomised at signup, so they have
+  no pre-experiment covariate, and inventing one would be fabrication.
+  No ratio metrics or sequential alpha-spending boundaries yet — peeking
+  is warned about, not solved.
 - Week-0 retention reads low because late-week signups have a partial first
   week; the day-anchored view (`/metrics/retention-anchored`) complements
   it, but is exact-day ("classic") retention — a range/rolling variant
