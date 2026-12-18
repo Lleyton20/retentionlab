@@ -1,4 +1,6 @@
-"""CLI argument validation and path error handling."""
+"""CLI argument validation, path error handling and the plan command."""
+
+import json
 
 import pytest
 
@@ -46,3 +48,42 @@ def test_cli_writes_report_file(tmp_path, capsys):
     captured = capsys.readouterr()
     assert "Wrote" in captured.err
     assert "## A/B test: activation rate" in captured.out
+
+
+def test_plan_prints_known_sample_size(capsys):
+    # 10% baseline, 2-point MDE, 80% power -> 3,841 per group (pinned
+    # against published calculators in test_stats.py).
+    rc = main(["plan", "--baseline", "0.10", "--mde", "0.02"])
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "Users per group: 3,841  (total 7,682)" in out
+    assert "Peeking daily for 10 days" in out
+    assert "~40%" in out
+
+
+def test_plan_reports_achieved_power_as_json(capsys):
+    rc = main(["plan", "--baseline", "0.10", "--mde", "0.02", "--n", "2000",
+               "--json"])
+    assert rc == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["users_per_group"] == 3841
+    assert payload["n_per_group"] == 2000
+    assert payload["achieved_power"] == pytest.approx(0.524, abs=0.005)
+    assert payload["achieved_power"] < payload["power"]
+
+    rc = main(["plan", "--baseline", "0.10", "--mde", "0.02", "--looks", "1",
+               "--json"])
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["peeking"] is None
+
+
+def test_plan_rejects_impossible_inputs(capsys):
+    assert main(["plan", "--baseline", "0.99", "--mde", "0.02"]) == 2
+    assert "must be < 1" in capsys.readouterr().err
+    assert main(["plan", "--baseline", "0.10", "--mde", "-0.01"]) == 2
+    assert "minimum_detectable_effect" in capsys.readouterr().err
+    assert main(["plan", "--baseline", "1.5", "--mde", "0.02"]) == 2
+    assert "baseline_rate" in capsys.readouterr().err
+    assert main(["plan", "--baseline", "0.10", "--mde", "0.02",
+                 "--alpha", "1.0"]) == 2
+    assert "alpha" in capsys.readouterr().err

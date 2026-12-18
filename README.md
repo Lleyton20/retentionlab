@@ -61,6 +61,25 @@ Endpoints: `/metrics/cohorts`, `/metrics/retention-anchored`,
 `/metrics/experiment-segments`, `/health`. The dashboard is one
 static page with hand-rolled inline SVG — no CDN, works offline.
 
+## Plan an experiment
+
+```bash
+python -m retentionlab plan --baseline 0.10 --mde 0.02 --n 2000
+```
+
+```
+Plan: baseline 10.0% -> 12.0% (absolute MDE 2.00 pts), alpha=0.05, power=80%
+Users per group: 3,841  (total 7,682)
+At 2,000/group: achieved power 52.4%
+Peeking daily for 10 days would inflate the false-positive rate to ~40% at nominal 5% — pre-register and analyse once.
+```
+
+`--baseline` and `--mde` are proportions (0.10 = 10%, 0.02 = 2 points);
+`--n` adds the achieved power at a sample size you name, `--looks` sets the
+peeking count, and `--json` prints the same numbers as JSON for scripts.
+Impossible combinations (baseline too close to 100%, non-positive MDE,
+alpha outside (0, 1)) exit 2 with one error line.
+
 ## Architecture
 
 ```mermaid
