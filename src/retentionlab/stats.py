@@ -76,9 +76,43 @@ class ABResult:
                 f"alpha={self.alpha}); the data is consistent with no effect.")
 
 
+def _is_number(value: float) -> bool:
+    """True for a real number, excluding bool (an int subclass)."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _validate_alpha(alpha: float) -> None:
+    """A significance level is a probability strictly inside (0, 1)."""
+    if not _is_number(alpha) or not 0 < alpha < 1:
+        raise ValueError(f"alpha must be a number in (0, 1), got {alpha!r}")
+
+
+def _validate_baseline_and_mde(baseline_rate: float,
+                               minimum_detectable_effect: float) -> float:
+    """Validate a planning pair and return the treatment rate p2."""
+    if not _is_number(baseline_rate) or not 0 < baseline_rate < 1:
+        raise ValueError("baseline_rate must be a number in (0, 1), "
+                         f"got {baseline_rate!r}")
+    if not _is_number(minimum_detectable_effect) \
+            or minimum_detectable_effect <= 0:
+        raise ValueError("minimum_detectable_effect must be a positive number, "
+                         f"got {minimum_detectable_effect!r}")
+    p2 = baseline_rate + minimum_detectable_effect
+    if p2 >= 1:
+        raise ValueError("baseline_rate + minimum_detectable_effect must be < 1")
+    return p2
+
+
 def two_proportion_ztest(control_converted: int, control_n: int,
                          treatment_converted: int, treatment_n: int,
                          alpha: float = 0.05) -> ABResult:
+    _validate_alpha(alpha)
+    for name, value in (("control_converted", control_converted),
+                        ("control_n", control_n),
+                        ("treatment_converted", treatment_converted),
+                        ("treatment_n", treatment_n)):
+        if not isinstance(value, int) or isinstance(value, bool):
+            raise ValueError(f"{name} must be an integer, got {value!r}")
     if min(control_n, treatment_n) <= 0:
         raise ValueError("sample sizes must be positive")
     if not (0 <= control_converted <= control_n
@@ -110,12 +144,12 @@ def two_proportion_ztest(control_converted: int, control_n: int,
 def sample_size_per_group(baseline_rate: float, minimum_detectable_effect: float,
                           alpha: float = 0.05, power: float = 0.80) -> int:
     """Users per group to detect an absolute MDE with the given power."""
-    if not 0 < baseline_rate < 1 or minimum_detectable_effect <= 0:
-        raise ValueError("baseline in (0,1), MDE positive")
+    _validate_alpha(alpha)
+    if not _is_number(power) or not 0 < power < 1:
+        raise ValueError(f"power must be a number in (0, 1), got {power!r}")
+    _validate_baseline_and_mde(baseline_rate, minimum_detectable_effect)
     p1 = baseline_rate
     p2 = baseline_rate + minimum_detectable_effect
-    if p2 >= 1:
-        raise ValueError("baseline + MDE must be < 1")
     p_bar = (p1 + p2) / 2
     z_alpha = norm_ppf(1 - alpha / 2)
     z_beta = norm_ppf(power)
@@ -127,6 +161,12 @@ def sample_size_per_group(baseline_rate: float, minimum_detectable_effect: float
 def power_for_sample(baseline_rate: float, minimum_detectable_effect: float,
                      n_per_group: int, alpha: float = 0.05) -> float:
     """Achieved power for a given per-group sample size."""
+    _validate_alpha(alpha)
+    _validate_baseline_and_mde(baseline_rate, minimum_detectable_effect)
+    if isinstance(n_per_group, bool) or not isinstance(n_per_group, int) \
+            or n_per_group < 1:
+        raise ValueError("n_per_group must be an integer >= 1, "
+                         f"got {n_per_group!r}")
     p1 = baseline_rate
     p2 = baseline_rate + minimum_detectable_effect
     p_bar = (p1 + p2) / 2
@@ -156,7 +196,8 @@ def cuped_theta(outcomes: list[float], covariate: list[float]) -> float:
         raise ValueError("outcomes and covariate must have the same length")
     if len(outcomes) < 2:
         raise ValueError("need at least 2 observations")
-    if not all(math.isfinite(v) for v in (*outcomes, *covariate)):
+    if not all(_is_number(v) and math.isfinite(v)
+               for v in (*outcomes, *covariate)):
         raise ValueError("outcomes and covariate must be finite numbers")
     mean_y, mean_x = _mean(outcomes), _mean(covariate)
     var_x = sum((x - mean_x) ** 2 for x in covariate)
@@ -177,6 +218,12 @@ def cuped_adjust(outcomes: list[float], covariate: list[float],
     """
     if len(outcomes) != len(covariate):
         raise ValueError("outcomes and covariate must have the same length")
+    if not (_is_number(theta) and math.isfinite(theta)
+            and _is_number(covariate_mean) and math.isfinite(covariate_mean)):
+        raise ValueError("theta and covariate_mean must be finite numbers")
+    if not all(_is_number(v) and math.isfinite(v)
+               for v in (*outcomes, *covariate)):
+        raise ValueError("outcomes and covariate must be finite numbers")
     return [y - theta * (x - covariate_mean)
             for y, x in zip(outcomes, covariate)]
 
@@ -233,6 +280,7 @@ def cuped_ab_test(control_outcomes: list[float], control_covariate: list[float],
     """
     groups = (control_outcomes, control_covariate,
               treatment_outcomes, treatment_covariate)
+    _validate_alpha(alpha)
     if any(len(g) < 2 for g in groups):
         raise ValueError("each group needs at least 2 observations")
     if len(control_outcomes) != len(control_covariate) \
@@ -290,8 +338,9 @@ def peeking_warning(looks: int, alpha: float = 0.05) -> dict:
     exact sequential boundary (use alpha-spending for that). Bonferroni
     per-look alpha is given as the simple conservative fix.
     """
-    if looks < 1:
-        raise ValueError("looks must be >= 1")
+    if isinstance(looks, bool) or not isinstance(looks, int) or looks < 1:
+        raise ValueError(f"looks must be an integer >= 1, got {looks!r}")
+    _validate_alpha(alpha)
     return {
         "looks": looks,
         "nominal_alpha": alpha,
