@@ -139,3 +139,65 @@ def test_invalid_inputs_raise():
     with pytest.raises(ValueError):
         norm_ppf(1.5)
     assert math.isfinite(two_proportion_ztest(0, 100, 0, 100).p_value)
+
+
+def test_alpha_must_be_a_probability():
+    # alpha=1.0 used to report every result significant with a zero-width CI
+    # (norm_ppf(0.5) = 0); 0.0 and 1.5 escaped as "p must be in (0, 1)".
+    for alpha in (0.0, 1.0, -0.1, 1.5, float("nan")):
+        for call in (
+                lambda: two_proportion_ztest(10, 100, 20, 100, alpha=alpha),
+                lambda: sample_size_per_group(0.10, 0.02, alpha=alpha),
+                lambda: power_for_sample(0.10, 0.02, 1000, alpha=alpha),
+                lambda: peeking_warning(10, alpha=alpha),
+                lambda: cuped_ab_test([0.0, 1.0, 0.0, 1.0], [0.0, 1.0, 0.0, 1.0],
+                                      [1.0, 1.0, 0.0, 1.0], [1.0, 1.0, 0.0, 1.0],
+                                      alpha=alpha)):
+            with pytest.raises(ValueError, match="alpha"):
+                call()
+
+
+def test_power_for_sample_validates_like_planning():
+    # n=0 used to raise ZeroDivisionError, a negative MDE returned 0.007
+    # "power", and baseline=1.0 blew up in math.sqrt.
+    with pytest.raises(ValueError, match="n_per_group"):
+        power_for_sample(0.10, 0.02, 0)
+    with pytest.raises(ValueError, match="n_per_group"):
+        power_for_sample(0.10, 0.02, True)
+    with pytest.raises(ValueError, match="n_per_group"):
+        power_for_sample(0.10, 0.02, 100.5)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="minimum_detectable_effect"):
+        power_for_sample(0.10, -0.02, 100)
+    with pytest.raises(ValueError, match="baseline_rate"):
+        power_for_sample(1.0, 0.02, 100)
+    with pytest.raises(ValueError, match="must be < 1"):
+        power_for_sample(0.95, 0.10, 100)
+
+
+def test_power_for_sample_is_consistent_with_sample_size():
+    n = sample_size_per_group(0.10, 0.02, power=0.80)
+    assert power_for_sample(0.10, 0.02, n) == pytest.approx(0.8000, abs=1e-3)
+    assert power_for_sample(0.10, 0.02, n) >= 0.80
+    assert power_for_sample(0.10, 0.02, n - 1) < 0.80
+
+
+def test_peeking_warning_validates_looks():
+    for looks in (0, -1, True, 2.5, "10"):
+        with pytest.raises(ValueError, match="looks"):
+            peeking_warning(looks)  # type: ignore[arg-type]
+
+
+def test_two_proportion_rejects_non_integer_counts():
+    for args in ((10.5, 100, 20, 100), (True, 100, 20, 100),
+                 (10, 100.0, 20, 100), ("10", 100, 20, 100)):
+        with pytest.raises(ValueError, match="must be an integer"):
+            two_proportion_ztest(*args)  # type: ignore[arg-type]
+
+
+def test_cuped_adjust_rejects_non_finite_inputs():
+    with pytest.raises(ValueError):
+        cuped_adjust([1.0, float("inf")], [1.0, 2.0], 1.0, 1.5)
+    with pytest.raises(ValueError):
+        cuped_adjust([1.0, 2.0], [1.0, 2.0], float("nan"), 1.5)
+    with pytest.raises(ValueError):
+        cuped_adjust([1.0, 2.0], [1.0, 2.0], 1.0, "x")  # type: ignore[arg-type]

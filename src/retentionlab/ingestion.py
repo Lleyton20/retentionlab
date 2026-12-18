@@ -43,6 +43,13 @@ def _validate(event: dict) -> str | None:
     for key in ("event_id", "user_id", "event_type", "occurred_at"):
         if not event.get(key):
             return f"missing_{key}"
+    # Every text field is interpolated into a TEXT column: a list or dict
+    # would raise at executemany and take the whole batch down with it, and
+    # an int would be silently coerced to text. Require strings explicitly.
+    for key in ("event_id", "user_id", "session_id"):
+        value = event.get(key)
+        if value is not None and not isinstance(value, str):
+            return f"bad_{key}"
     if event["event_type"] not in EVENT_TYPES:
         return "unknown_event_type"
     try:
@@ -53,7 +60,8 @@ def _validate(event: dict) -> str | None:
         return "naive_timestamp"
     amount = event.get("amount_cents")
     if event["event_type"] == "purchase":
-        if not isinstance(amount, int) or amount <= 0:
+        # bool is an int subclass: True would be stored as a $0.01 purchase.
+        if isinstance(amount, bool) or not isinstance(amount, int) or amount <= 0:
             return "bad_amount"
     elif amount is not None:
         return "amount_on_non_purchase"
@@ -65,9 +73,15 @@ def _validate(event: dict) -> str | None:
 def ingest(conn: sqlite3.Connection, events: list[dict],
            ingested_at: datetime | None = None) -> IngestReport:
     ingested_at = ingested_at or datetime.now(timezone.utc)
+    if ingested_at.tzinfo is None:
+        raise ValueError("ingested_at must be timezone-aware")
     report = IngestReport(received=len(events))
     rows = []
     for event in events:
+        if not isinstance(event, dict):
+            report.rejected["not_an_object"] = \
+                report.rejected.get("not_an_object", 0) + 1
+            continue
         reason = _validate(event)
         if reason:
             report.rejected[reason] = report.rejected.get(reason, 0) + 1
@@ -80,6 +94,12 @@ def ingest(conn: sqlite3.Connection, events: list[dict],
             except (ValueError, TypeError):
                 report.rejected["bad_ingested_at"] = \
                     report.rejected.get("bad_ingested_at", 0) + 1
+                continue
+            # A timestamp without an offset cannot be compared with the
+            # aware occurred_at; reject the row, not the batch.
+            if arrived.tzinfo is None:
+                report.rejected["naive_ingested_at"] = \
+                    report.rejected.get("naive_ingested_at", 0) + 1
                 continue
         is_late = int(arrived - occurred > LATE_THRESHOLD)
         report.late += is_late

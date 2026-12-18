@@ -143,6 +143,43 @@ def test_late_events_flagged_not_dropped():
     assert c.execute("SELECT is_late FROM events").fetchone()[0] == 1
 
 
+def test_ingestion_rejects_malformed_rows_without_aborting_the_batch():
+    c = connect()
+    good = _ev("g1", "u1", "signup", "2026-09-07T09:00:00+00:00")
+    naive_ingested = _ev("g2", "u2", "signup", "2026-09-07T09:00:00+00:00")
+    naive_ingested["ingested_at"] = "2026-09-08T10:00:00"  # valid ISO, no offset
+    bool_amount = _ev("g3", "u3", "purchase", "2026-09-07T09:00:00+00:00",
+                      amount=True)
+    list_id = {**_ev("g4", "u4", "signup", "2026-09-07T09:00:00+00:00"),
+               "event_id": ["g4"]}
+    dict_user = {**_ev("g5", "u5", "signup", "2026-09-07T09:00:00+00:00"),
+                 "user_id": {"id": 5}}
+    int_session = {**_ev("g6", "u6", "session", "2026-09-07T09:00:00+00:00"),
+                   "session_id": 12}
+    report = ingest(c, [good, naive_ingested, bool_amount, list_id, dict_user,
+                        int_session])
+    assert report.received == 6
+    assert report.inserted == 1
+    assert report.rejected == {
+        "naive_ingested_at": 1, "bad_amount": 1, "bad_event_id": 1,
+        "bad_user_id": 1, "bad_session_id": 1}
+    row = c.execute("SELECT event_id, amount_cents FROM events").fetchone()
+    assert (row[0], row[1]) == ("g1", None)
+    assert "naive_ingested_at" in report.summary()
+    # A stream line that is not an event object at all is counted, not fatal.
+    garbage = ingest(c, ["garbage"])  # type: ignore[list-item]
+    assert garbage.received == 1 and garbage.inserted == 0
+    assert garbage.rejected == {"not_an_object": 1}
+
+
+def test_ingest_rejects_naive_received_timestamp():
+    c = connect()
+    with pytest.raises(ValueError, match="timezone-aware"):
+        ingest(c, [_ev("g1", "u1", "signup", "2026-09-07T09:00:00+00:00")],
+               ingested_at=datetime(2026, 9, 8, 10, 0))
+    assert c.execute("SELECT COUNT(*) FROM events").fetchone()[0] == 0
+
+
 def test_generator_is_seeded_and_shaped():
     a = generate(users=500, seed=7)
     b = generate(users=500, seed=7)

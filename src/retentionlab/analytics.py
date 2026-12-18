@@ -16,6 +16,9 @@ explicitly because metric definitions are where analytics goes wrong:
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Sequence
+
+DEFAULT_RANGES: tuple[tuple[int, int], ...] = ((0, 7), (0, 14), (0, 30), (0, 60))
 
 
 def cohort_retention(conn: sqlite3.Connection, max_week: int = 11) -> list[dict]:
@@ -101,6 +104,59 @@ def anchored_retention(conn: sqlite3.Connection,
     return {"as_of": latest, "users": users,
             "offsets_days": list(offsets), "retention": retention,
             "retained": retained_counts, "eligible_users": eligible_counts}
+
+
+def range_retention(conn: sqlite3.Connection,
+                    windows: Sequence[tuple[int, int]] = DEFAULT_RANGES) -> dict:
+    """Bounded ("range") retention: had >=1 session inside a day window.
+
+    The anchored view asks "active on exactly day N"; this one asks the
+    question a rolling-retention chart answers: "active at least once
+    between day ``start`` and day ``end`` after their own signup", both
+    days inclusive. A user who returns on D3 counts for D0-D7 even if D0
+    had no session — which is why a range reads at or above the anchored
+    rate for its first day.
+
+    Censoring is per window, as in ``anchored_retention``: a user enters a
+    window's denominator only once ``signup_date + end`` has fully elapsed
+    (<= the latest event date), so a half-finished window is None, never a
+    flattering 0% or a 100% on the few users who got there.
+    """
+    latest = conn.execute("SELECT MAX(date(occurred_at)) FROM events").fetchone()[0]
+    users = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+    checked: list[tuple[int, int]] = []
+    for window in windows:
+        if not isinstance(window, (tuple, list)) or len(window) != 2:
+            raise ValueError(f"each window must be a (start, end) pair, got {window!r}")
+        start, end = window
+        for value in (start, end):
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise ValueError(f"window days must be integers, got {window!r}")
+        if start < 0 or end < start:
+            raise ValueError(f"window must satisfy 0 <= start <= end, got {window!r}")
+        checked.append((start, end))
+
+    result = []
+    for start, end in checked:
+        eligible = retained = 0
+        if latest is not None:
+            eligible = conn.execute("""
+                SELECT COUNT(*) FROM users
+                WHERE date(signed_up_at, '+' || ? || ' days') <= date(?)
+            """, (end, latest)).fetchone()[0]
+            retained = conn.execute("""
+                SELECT COUNT(DISTINCT u.user_id) FROM users u
+                JOIN events e ON e.user_id = u.user_id AND e.event_type = 'session'
+                WHERE date(u.signed_up_at, '+' || ? || ' days') <= date(?)
+                  AND date(e.occurred_at) BETWEEN date(u.signed_up_at, '+' || ? || ' days')
+                                              AND date(u.signed_up_at, '+' || ? || ' days')
+            """, (end, latest, start, end)).fetchone()[0]
+        result.append({
+            "start_day": start, "end_day": end, "label": f"D{start}-D{end}",
+            "retention": round(100 * retained / eligible, 1) if eligible else None,
+            "retained": retained, "eligible_users": eligible,
+        })
+    return {"as_of": latest, "users": users, "windows": result}
 
 
 def funnel(conn: sqlite3.Connection) -> list[dict]:
