@@ -95,4 +95,30 @@ def render_markdown(conn: sqlite3.Connection, ingest_summary: str = "") -> str:
               f"rate to ~{peeking_warning(10)['approx_false_positive_rate']:.0%} "
               f"at nominal 5% — pre-register and analyse once.",
               ""]
+
+    seg = analytics.segment_experiment(conn)
+    fmt = lambda v: "—" if v is None else f"{v:+.1%}"
+    lines += ["## A/B test by cohort week (Simpson's-paradox check)", "",
+              "Per-cohort activation rates, plus the pooled diff "
+              "re-weighted onto the same cohort mix for both variants "
+              "(direct standardization). A sign flip between the two "
+              "diffs means the pooled headline is a mix artefact.",
+              "",
+              "| Cohort | A assigned | A rate | B assigned | B rate | Diff |",
+              "|---|---|---|---|---|---|"]
+    for s in seg["segments"]:
+        rate = lambda v: "—" if v is None else f"{v:.1%}"
+        lines.append(f"| {s['segment']} | {s['A']['assigned']} | "
+                     f"{rate(s['rate_a'])} | {s['B']['assigned']} | "
+                     f"{rate(s['rate_b'])} | {fmt(s['diff'])} |")
+    lines += ["",
+              f"Crude diff {fmt(seg['crude']['diff'])}; standardized diff "
+              f"{fmt(seg['standardized']['diff'])}. "
+              + ("**Reversal:** the pooled result is misleading — trust "
+                 "the segments."
+                 if seg["reversal"] else
+                 "No reversal: standardizing for cohort mix keeps the "
+                 "pooled diff's sign."),
+              ""]
+
     return "\n".join(lines)

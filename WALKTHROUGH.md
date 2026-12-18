@@ -115,10 +115,40 @@ stronger correctness story than unverifiable real data.
 - A constant covariate returns θ = 0 (no adjustment) instead of dividing
   by zero — a covariate with no variation explains nothing.
 
+## Segment breakdowns + Simpson's-paradox check (added after CUPED)
+
+- **Why:** an aggregate lift can be a mix artefact. If variant B lands
+  mostly in a hard cohort week and A mostly in an easy one, the pooled
+  diff can point the opposite way from every single cohort — Simpson's
+  paradox. "The experiment worked" is not a safe sentence until the
+  segment view has been checked against the headline.
+- **What `segment_experiment` does:** per cohort week it reports each
+  variant's assigned/converted counts and activation rate, then two
+  aggregate diffs — the crude pooled diff, and a *standardized* diff
+  (direct standardization: each variant's per-cohort rates re-weighted
+  by the pooled cohort mix, so both variants are scored on the same
+  population). `reversal` is true only when both diffs are non-zero and
+  disagree in sign.
+- **The fixture that proves it:** easy cohort A 90/100, B 10/10; hard
+  cohort A 0/10, B 10/100. B wins both cohorts by 10 points, yet pooled
+  A (81.8%) crushes pooled B (18.2%) — crude diff −63.6 points.
+  Standardized: A 45%, B 55%, diff +10 points. The check flags the
+  reversal and names both cohorts as opposing segments.
+- **Honest edges:** a segment where a variant has no users reports a
+  `None` rate (never 0%) and is excluded from standardization, with its
+  user count reported; segments under 30 users are shown but never
+  flagged as opposing, because a handful of users can flip a sign by
+  chance. Only cohort week is segmented — the users dimension has no
+  platform/channel field, and inventing one would be fabrication.
+- **On the demo data** (seed 42) the planted effect is uniform, and the
+  check says so: crude +7.5%, standardized +7.4%, no reversal. A check
+  that only ever fires is a check nobody trusts; reporting the quiet
+  result is part of the evidence.
+
 ## What I would do next at scale
 
 dbt models + Airflow scheduling, warehouse (DuckDB/Postgres) with
 partitioned events, ratio-metric delta method for experiments, a
 range/rolling retention variant alongside the two existing views, and
-segment breakdowns (platform, acquisition channel) with
-Simpson's-paradox checks before trusting any aggregate lift.
+more segment fields (platform, acquisition channel) once the event
+schema honestly carries them.

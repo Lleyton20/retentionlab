@@ -33,6 +33,14 @@ def test_metric_endpoints():
     assert exp["treatment_rate"] > exp["control_rate"]
     assert exp["ci"][0] < exp["absolute_diff"] < exp["ci"][1]
 
+    seg = client.get("/metrics/experiment-segments").json()
+    assert seg["segment"] == "cohort_week"
+    assert len(seg["segments"]) == 12
+    assert seg["users"] == sum(
+        s["A"]["assigned"] + s["B"]["assigned"] for s in seg["segments"])
+    assert seg["reversal"] is False
+    assert seg["standardized"]["diff"] > 0
+
 
 def test_dashboard_renders():
     page = client.get("/")

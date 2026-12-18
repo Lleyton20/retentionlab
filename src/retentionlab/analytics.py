@@ -165,6 +165,129 @@ def revenue(conn: sqlite3.Connection) -> dict:
     }
 
 
+_SEGMENTS = {"cohort_week": "u.cohort_week"}
+
+
+def segment_experiment(conn: sqlite3.Connection,
+                       segment: str = "cohort_week",
+                       metric_event: str = "activate",
+                       min_users: int = 30) -> dict:
+    """Experiment rates per segment, with a Simpson's-paradox check.
+
+    An aggregate lift can be an artefact of mix: if variant B happens to
+    land mostly in a hard cohort week and A mostly in an easy one, the
+    crude (pooled) diff can point the opposite way from every segment.
+    This returns, per segment, each variant's assigned/converted counts
+    and rate, plus two aggregate diffs:
+
+    - ``crude_diff``: pooled B rate minus pooled A rate (what a headline
+      report shows).
+    - ``standardized_diff``: each variant's rates re-weighted by the
+      *pooled* segment mix (direct standardization), so both variants are
+      scored on the same population. Segments where either variant has
+      no assigned users cannot be standardized and are excluded, with
+      their user count reported in ``standardized_excluded_users``;
+      weights renormalize over the segments that remain.
+
+    ``reversal`` is True only when the crude and standardized diffs are
+    both non-zero and have opposite signs — the aggregate is then
+    misleading and the segment view should be trusted instead.
+    ``opposing_segments`` lists segments with at least ``min_users``
+    users whose own diff opposes the crude sign; smaller segments are
+    listed in ``segments`` but never flagged, because a handful of users
+    can flip a sign by chance. Rates are proportions (0-1); a rate is
+    None, never 0, when its variant has no assigned users in a segment.
+    """
+    if segment not in _SEGMENTS:
+        raise ValueError(f"unknown segment: {segment!r} "
+                         f"(choose from {sorted(_SEGMENTS)})")
+    column = _SEGMENTS[segment]
+    rows = conn.execute(f"""
+        SELECT {column} AS segment, u.variant AS variant,
+               COUNT(*) AS assigned,
+               SUM(CASE WHEN EXISTS (
+                   SELECT 1 FROM events e
+                   WHERE e.user_id = u.user_id AND e.event_type = ?
+               ) THEN 1 ELSE 0 END) AS converted
+        FROM users u
+        WHERE u.variant IN ('A', 'B')
+        GROUP BY segment, u.variant
+        ORDER BY segment
+    """, (metric_event,)).fetchall()
+
+    by_segment: dict[str, dict] = {}
+    for row in rows:
+        entry = by_segment.setdefault(row["segment"], {
+            "segment": row["segment"],
+            "A": {"assigned": 0, "converted": 0},
+            "B": {"assigned": 0, "converted": 0}})
+        entry[row["variant"]] = {"assigned": row["assigned"],
+                                  "converted": row["converted"]}
+
+    segments, total_assigned = [], 0
+    crude = {"A": [0, 0], "B": [0, 0]}  # variant -> [converted, assigned]
+    for entry in by_segment.values():
+        for variant in ("A", "B"):
+            counts = entry[variant]
+            entry[f"rate_{variant.lower()}"] = (
+                round(counts["converted"] / counts["assigned"], 4)
+                if counts["assigned"] else None)
+            crude[variant][0] += counts["converted"]
+            crude[variant][1] += counts["assigned"]
+        entry["users"] = entry["A"]["assigned"] + entry["B"]["assigned"]
+        entry["diff"] = (
+            round(entry["rate_b"] - entry["rate_a"], 4)
+            if entry["rate_a"] is not None and entry["rate_b"] is not None
+            else None)
+        total_assigned += entry["users"]
+        segments.append(entry)
+
+    def _rate(pair: list[int]) -> float | None:
+        return round(pair[0] / pair[1], 4) if pair[1] else None
+
+    crude_a, crude_b = _rate(crude["A"]), _rate(crude["B"])
+    crude_diff = (round(crude_b - crude_a, 4)
+                  if crude_a is not None and crude_b is not None else None)
+
+    std_a = std_b = 0.0
+    std_weight = 0.0
+    excluded = 0
+    for entry in segments:
+        if entry["rate_a"] is None or entry["rate_b"] is None:
+            excluded += entry["users"]
+            continue
+        weight = entry["users"] / total_assigned if total_assigned else 0.0
+        std_a += weight * entry["rate_a"]
+        std_b += weight * entry["rate_b"]
+        std_weight += weight
+    if std_weight:
+        std_a, std_b = std_a / std_weight, std_b / std_weight
+        standardized_diff = round(std_b - std_a, 4)
+        standardized = {"rate_a": round(std_a, 4), "rate_b": round(std_b, 4)}
+    else:
+        standardized_diff = None
+        standardized = {"rate_a": None, "rate_b": None}
+
+    def _sign(value: float | None) -> int:
+        return 0 if not value else (1 if value > 0 else -1)
+
+    reversal = bool(crude_diff and standardized_diff
+                    and _sign(crude_diff) != _sign(standardized_diff))
+    opposing = [e["segment"] for e in segments
+                if crude_diff and e["diff"]
+                and _sign(e["diff"]) != _sign(crude_diff)
+                and e["users"] >= min_users]
+    return {
+        "segment": segment, "metric_event": metric_event,
+        "users": total_assigned, "segments": segments,
+        "crude": {"rate_a": crude_a, "rate_b": crude_b, "diff": crude_diff},
+        "standardized": {**standardized, "diff": standardized_diff},
+        "standardized_excluded_users": excluded,
+        "reversal": reversal, "opposing_segments": opposing,
+        "min_users_for_opposition": min_users,
+    }
+
+
 def experiment_counts(conn: sqlite3.Connection,
                       metric_event: str = "activate") -> dict:
     """Per-variant denominators/numerators for the A/B test.

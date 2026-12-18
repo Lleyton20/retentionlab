@@ -43,6 +43,10 @@ Revenue: $32,128.57, ARPU $8.03, ARPPU $42.11
 
 A/B test (activation): A 61.1% vs B 68.6%, diff +7.48%
   (95% CI +4.53% to +10.43%), relative lift +12.2%, z=4.95, p=7.3e-07
+
+Segment check (experiment by cohort week): crude diff +7.5%,
+  standardized diff (both variants re-weighted onto the same cohort
+  mix) +7.4% — no Simpson's reversal; the headline is not a mix artefact
 ```
 
 Dashboard + API:
@@ -53,7 +57,8 @@ uvicorn retentionlab.api:app --app-dir src   # http://127.0.0.1:8000
 
 Endpoints: `/metrics/cohorts`, `/metrics/retention-anchored`,
 `/metrics/funnel`, `/metrics/engagement`,
-`/metrics/revenue`, `/metrics/experiment`, `/health`. The dashboard is one
+`/metrics/revenue`, `/metrics/experiment`,
+`/metrics/experiment-segments`, `/health`. The dashboard is one
 static page with hand-rolled inline SVG — no CDN, works offline.
 
 ## Architecture
@@ -102,7 +107,7 @@ Design choices that matter:
 | Python data pipelines / ETL | `generator.py` → `ingestion.py` → modeled tables, idempotent reruns |
 | Data modeling | Events fact table + users dimension, cohort-week derivation |
 | Data quality | Schema validation with rejection reasons, dedupe, late-event flagging |
-| Experimentation / A/B testing | `stats.py` — z-test, CIs, power/sample-size, peeking guardrails, CUPED variance reduction |
+| Experimentation / A/B testing | `stats.py` — z-test, CIs, power/sample-size, peeking guardrails, CUPED variance reduction; `analytics.segment_experiment` — per-cohort rates with a standardized-diff Simpson's-paradox check |
 | Metrics & product sense | Retention vs. partial-week effects, stickiness, funnel drop-off |
 | Dashboards / reporting | FastAPI endpoints, SVG dashboard, markdown report generator |
 | Testing & CI | Hand-computed fixture tests, known-value stats tests, GitHub Actions |
@@ -124,6 +129,10 @@ p=0.0355; baseline 10% + 2-point MDE → 3,841 users/group at 80% power).
 - SQLite, single-node: right for a portfolio/demo, not a warehouse. The SQL
   is written to port, but there is no partitioning, orchestration, or
   incremental modeling yet (dbt/Airflow would be the next step at scale).
+- Segment checks cover cohort week only — the users dimension has no
+  platform or acquisition-channel field, and inventing one for the demo
+  would be fabrication. The Simpson check standardizes onto the pooled
+  cohort mix; it does not adjust for anything unmeasured.
 - A/B module covers binary metrics plus CUPED for continuous/binary
   outcomes. CUPED (`stats.cuped_ab_test`) is library-level, not applied to
   the demo experiment: demo users are randomised at signup, so they have

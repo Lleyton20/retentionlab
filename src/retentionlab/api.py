@@ -65,6 +65,11 @@ def revenue() -> dict:
     return analytics.revenue(get_conn())
 
 
+@app.get("/metrics/experiment-segments")
+def experiment_segments() -> dict:
+    return analytics.segment_experiment(get_conn())
+
+
 @app.get("/metrics/experiment")
 def experiment() -> dict:
     exp = experiment_result(get_conn())
@@ -104,6 +109,19 @@ def _anchored_line(conn: sqlite3.Connection) -> str:
     for day, value in zip(anchored["offsets_days"], anchored["retention"]):
         parts.append(f"D{day}: {'—' if value is None else f'{value:.1f}%'}")
     return " · ".join(parts)
+
+
+def _segment_line(conn: sqlite3.Connection) -> str:
+    seg = analytics.segment_experiment(conn)
+    crude, std = seg["crude"]["diff"], seg["standardized"]["diff"]
+    fmt = lambda v: "—" if v is None else f"{v:+.1%}"
+    verdict = ("REVERSAL: the pooled result flips after standardizing "
+               "for cohort mix — trust the segments."
+               if seg["reversal"] else
+               "No reversal: the standardized diff keeps the pooled "
+               "diff's sign.")
+    return (f"Crude B−A {fmt(crude)} · standardized B−A {fmt(std)} "
+            f"across {len(seg['segments'])} cohort weeks. {verdict}")
 
 
 def _funnel_svg(conn: sqlite3.Connection) -> str:
@@ -155,6 +173,8 @@ p={r.p_value:.4g}</div>
 <h2>Cohort retention (% active)</h2>{_cohort_table(conn)}
 <h2>Day-anchored retention (exact day since signup)</h2>
 <p>{_anchored_line(conn)}</p>
+<h2>Experiment by cohort week (Simpson check)</h2>
+<p>{_segment_line(conn)}</p>
 <h2>Funnel</h2>{_funnel_svg(conn)}
 <p>{html.escape(r.verdict())}</p>
 </body></html>"""
