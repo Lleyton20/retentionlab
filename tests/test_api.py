@@ -48,3 +48,19 @@ def test_dashboard_renders():
     assert "RetentionLab" in page.text
     assert "synthetic" in page.text
     assert "<svg" in page.text
+
+
+def test_range_retention_endpoint():
+    body = client.get("/metrics/retention-ranges").json()
+    assert body["as_of"] == "2026-11-30"
+    assert body["users"] > 0
+    labels = [w["label"] for w in body["windows"]]
+    assert labels == ["D0-D7", "D0-D14", "D0-D30", "D0-D60"]
+    first = body["windows"][0]
+    assert first["eligible_users"] > 0
+    assert first["retained"] <= first["eligible_users"]
+    assert 0 <= first["retention"] <= 100
+    # Bounded range on D0 includes the anchored D0 session, so it cannot read
+    # below the exact-day rate.
+    anchored = client.get("/metrics/retention-anchored").json()
+    assert first["retention"] >= anchored["retention"][0]

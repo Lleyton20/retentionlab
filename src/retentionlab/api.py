@@ -50,6 +50,11 @@ def retention_anchored() -> dict:
     return analytics.anchored_retention(get_conn())
 
 
+@app.get("/metrics/retention-ranges")
+def retention_ranges() -> dict:
+    return analytics.range_retention(get_conn())
+
+
 @app.get("/metrics/funnel")
 def funnel() -> list[dict]:
     return analytics.funnel(get_conn())
@@ -108,6 +113,14 @@ def _anchored_line(conn: sqlite3.Connection) -> str:
     parts = []
     for day, value in zip(anchored["offsets_days"], anchored["retention"]):
         parts.append(f"D{day}: {'—' if value is None else f'{value:.1f}%'}")
+    return " · ".join(parts)
+
+
+def _range_line(conn: sqlite3.Connection) -> str:
+    parts = []
+    for window in analytics.range_retention(conn)["windows"]:
+        value = "—" if window["retention"] is None else f"{window['retention']:.1f}%"
+        parts.append(f"{window['label']}: {value}")
     return " · ".join(parts)
 
 
@@ -173,6 +186,8 @@ p={r.p_value:.4g}</div>
 <h2>Cohort retention (% active)</h2>{_cohort_table(conn)}
 <h2>Day-anchored retention (exact day since signup)</h2>
 <p>{_anchored_line(conn)}</p>
+<h2>Range retention (at least one session inside the window)</h2>
+<p>{_range_line(conn)}</p>
 <h2>Experiment by cohort week (Simpson check)</h2>
 <p>{_segment_line(conn)}</p>
 <h2>Funnel</h2>{_funnel_svg(conn)}

@@ -74,3 +74,4 @@ def test_healthy_experiment_report_keeps_planning_line():
     assert "Treatment B: 30/50 = 60.0%" in text
     assert "relative lift +20.0%" in text
     assert "Planning: detecting a 2-point lift on a 50% baseline" in text
+    assert "## Range retention (at least one session inside the window)" in text

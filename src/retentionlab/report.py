@@ -107,6 +107,20 @@ def render_markdown(conn: sqlite3.Connection, ingest_summary: str = "") -> str:
                   str(n) for n in anchored["eligible_users"]) + " |",
               ""]
 
+    ranges = analytics.range_retention(conn)
+    lines += ["## Range retention (at least one session inside the window)", "",
+              "Bounded windows start at the user's own signup day (D0, "
+              "inclusive). A window is reported once its last day has "
+              "elapsed for the user; — means nobody's window has elapsed yet.",
+              "",
+              "| Window | Retained % | Retained users | Eligible users |",
+              "|---|---|---|---|"]
+    for window in ranges["windows"]:
+        pct = "—" if window["retention"] is None else f"{window['retention']:.1f}"
+        lines.append(f"| {window['label']} | {pct} | {window['retained']} | "
+                     f"{window['eligible_users']} |")
+    lines += [""]
+
     lines += ["## Funnel", "",
               "| Step | Users | From start | From previous | Drop-off |",
               "|---|---|---|---|---|"]

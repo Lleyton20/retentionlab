@@ -56,7 +56,7 @@ uvicorn retentionlab.api:app --app-dir src   # http://127.0.0.1:8000
 ```
 
 Endpoints: `/metrics/cohorts`, `/metrics/retention-anchored`,
-`/metrics/funnel`, `/metrics/engagement`,
+`/metrics/retention-ranges`, `/metrics/funnel`, `/metrics/engagement`,
 `/metrics/revenue`, `/metrics/experiment`,
 `/metrics/experiment-segments`, `/health`. The dashboard is one
 static page with hand-rolled inline SVG — no CDN, works offline.
@@ -103,7 +103,7 @@ Design choices that matter:
 
 | JD ask | Where it lives here |
 |---|---|
-| SQL for product analytics | `analytics.py` — cohort matrix, day-anchored retention with censoring, funnel, DAU/WAU/MAU, ARPU in plain SQL |
+| SQL for product analytics | `analytics.py` — cohort matrix, day-anchored and bounded-range retention with censoring, funnel, DAU/WAU/MAU, ARPU in plain SQL |
 | Python data pipelines / ETL | `generator.py` → `ingestion.py` → modeled tables, idempotent reruns |
 | Data modeling | Events fact table + users dimension, cohort-week derivation |
 | Data quality | Schema validation with rejection reasons, dedupe, late-event flagging |
@@ -141,9 +141,11 @@ p=0.0355; baseline 10% + 2-point MDE → 3,841 users/group at 80% power).
   is warned about, not solved.
 - Week-0 retention reads low because late-week signups have a partial first
   week; the day-anchored view (`/metrics/retention-anchored`) complements
-  it, but is exact-day ("classic") retention — a range/rolling variant
-  (active any day in D0–D7) would read higher and answer a different
-  question.
+  it, but is exact-day ("classic") retention. The range view
+  (`/metrics/retention-ranges`) adds bounded windows — active at least once
+  in D0–D7, D0–D14, D0–D30, D0–D60 — each censored until the window has
+  elapsed for the user, so each window has its own eligible-user count. It
+  is not a rolling daily series or a per-day breakdown.
 
 ## License
 
