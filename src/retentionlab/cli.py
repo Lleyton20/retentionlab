@@ -11,6 +11,7 @@ import sys
 
 from .generator import generate
 from .ingestion import ingest
+from .models import build_daily_activity
 from .report import render_markdown
 from .store import connect
 
@@ -24,7 +25,22 @@ def main(argv: list[str] | None = None) -> int:
     demo.add_argument("--seed", type=int, default=42)
     demo.add_argument("--db", default=":memory:")
     demo.add_argument("--out", default=None, help="also write report to file")
+    build = sub.add_parser(
+        "build-daily",
+        help="incrementally (re)build the daily_activity model in a db file")
+    build.add_argument("--db", required=True, help="SQLite db file path")
+    build.add_argument("--full-refresh", action="store_true",
+                       help="rebuild every day, ignoring the watermark")
+    build.add_argument("--lookback-days", type=int, default=3)
     args = parser.parse_args(argv)
+
+    if args.command == "build-daily":
+        conn = connect(args.db)
+        report = build_daily_activity(
+            conn, full_refresh=args.full_refresh,
+            lookback_days=args.lookback_days)
+        print(report.summary())
+        return 0
 
     data = generate(users=args.users, weeks=args.weeks, seed=args.seed)
     conn = connect(args.db)

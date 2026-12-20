@@ -145,9 +145,42 @@ stronger correctness story than unverifiable real data.
   that only ever fires is a check nobody trusts; reporting the quiet
   result is part of the evidence.
 
+## Incremental modeling (`models.py`)
+
+- **The pattern:** warehouses don't rebuild derived tables end to end on
+  every run. `daily_activity` (per-day active users, sessions, purchases,
+  revenue) keeps a **watermark** — the latest day fully modeled — in
+  `model_state`, and an incremental run deletes and re-derives only the
+  days from `watermark − lookback_days` (default 3) onward. This is the
+  shape of dbt's incremental materialization with an insert-overwrite
+  merge, implemented in plain SQL so the mechanics are visible.
+- **Why the lookback exists:** ingestion accepts events up to and past
+  48h late. A naive "only new days" incremental build would silently
+  freeze those late events out of every already-modeled day. Three days
+  of lookback covers the flagged-late horizon with a day to spare, at
+  the cost of rebuilding 4 days per run instead of 1.
+- **The proof:** a test builds a small fixture by hand, adds a new day
+  plus a late event inside the lookback, runs incrementally, and asserts
+  the table is identical to a from-scratch full refresh of the same
+  facts. A second incremental run over unchanged data changes nothing
+  (idempotent, like ingestion).
+- **The honest failure mode, pinned by a test:** an event that arrives
+  after its day has left the lookback window is *not* picked up
+  incrementally — the modeled day stays stale until
+  `build_daily_activity(full_refresh=True)` (CLI: `--full-refresh`).
+  That bounded-staleness tradeoff is the real price of incremental
+  models; the test documents it instead of the code pretending
+  otherwise.
+- **On the demo data** (seed 42): first build models 85 days
+  (`mode=full … watermark=None -> 2026-11-30`); the next run rebuilds
+  only 4 (`mode=incremental days_rebuilt=4`). Served at
+  `GET /metrics/daily-activity` and built from the CLI with
+  `python -m retentionlab build-daily --db <file>`.
+
 ## What I would do next at scale
 
-dbt models + Airflow scheduling, warehouse (DuckDB/Postgres) with
+dbt models + Airflow scheduling (the in-project incremental model above
+is the pattern, hand-rolled), warehouse (DuckDB/Postgres) with
 partitioned events, ratio-metric delta method for experiments, a
 range/rolling retention variant alongside the two existing views, and
 more segment fields (platform, acquisition channel) once the event

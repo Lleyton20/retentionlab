@@ -16,7 +16,7 @@ import sqlite3
 from fastapi import FastAPI
 from fastapi.responses import HTMLResponse
 
-from . import analytics
+from . import analytics, models
 from .generator import generate
 from .ingestion import ingest
 from .report import experiment_result
@@ -63,6 +63,15 @@ def engagement() -> dict:
 @app.get("/metrics/revenue")
 def revenue() -> dict:
     return analytics.revenue(get_conn())
+
+
+@app.get("/metrics/daily-activity")
+def daily_activity() -> dict:
+    conn = get_conn()
+    report = models.build_daily_activity(conn)
+    return {"model": report.model, "mode": report.mode,
+            "watermark_day": report.watermark_after,
+            "days": models.daily_activity(conn)}
 
 
 @app.get("/metrics/experiment-segments")

@@ -58,8 +58,30 @@ uvicorn retentionlab.api:app --app-dir src   # http://127.0.0.1:8000
 Endpoints: `/metrics/cohorts`, `/metrics/retention-anchored`,
 `/metrics/funnel`, `/metrics/engagement`,
 `/metrics/revenue`, `/metrics/experiment`,
-`/metrics/experiment-segments`, `/health`. The dashboard is one
+`/metrics/experiment-segments`, `/metrics/daily-activity`, `/health`.
+The dashboard is one
 static page with hand-rolled inline SVG — no CDN, works offline.
+
+Incremental model (`daily_activity`, dbt-style watermark + lookback):
+
+```bash
+python -m retentionlab demo --db demo.db   # seed a file-backed store
+python -m retentionlab build-daily --db demo.db
+python -m retentionlab build-daily --db demo.db   # second run: incremental
+```
+
+Real captured output (seed 42 demo data, 85 modeled days):
+
+```
+model=daily_activity mode=full days_rebuilt=85 rows_written=85 watermark=None -> 2026-11-30
+model=daily_activity mode=incremental days_rebuilt=4 rows_written=4 watermark=2026-11-30 -> 2026-11-30
+```
+
+The first build models every day; later builds only rebuild the days
+from `watermark − 3 days` onward, so late-arriving events (flagged at
+>48h in ingestion) still land in the model. An event later than the
+lookback is the honest exception — it needs `--full-refresh`, and the
+tests pin that behaviour down rather than hiding it.
 
 ## Architecture
 
@@ -69,6 +91,7 @@ flowchart LR
     I --> E[(events fact table<br/>SQLite)]
     I --> U[(users dimension<br/>cohort week, variant)]
     E --> A[Analytics SQL<br/>cohorts · funnel · DAU/WAU/MAU · revenue]
+    E --> M[(daily_activity model<br/>incremental: watermark + lookback)]
     U --> A
     A --> S[A/B statistics<br/>z-test · CI · power · peeking]
     A --> R[CLI markdown report]
@@ -86,6 +109,14 @@ Design choices that matter:
 - **Modeled, not just stored.** A `users` dimension (cohort week = Monday of
   signup week, experiment variant, activation time) is rebuilt from events
   after each ingest, so it cannot drift from the fact table.
+- **Incremental where it pays.** `daily_activity` (per-day active users,
+  sessions, purchases, revenue) is built dbt-style in `models.py`: a
+  watermark records the latest modeled day and each run rebuilds only
+  `watermark − 3 days` onward, which is exactly the window late events
+  can still change. Inside that window an incremental run is proven
+  equal to a full refresh in tests; outside it, only `--full-refresh`
+  corrects the day — the standard incremental tradeoff, stated rather
+  than smoothed over.
 - **Metric definitions are explicit.** Retained = ≥1 session that week;
   unelapsed cohort weeks report `—`, not 0%; experiment denominators count
   everyone randomised, not just users who came back.
@@ -105,7 +136,7 @@ Design choices that matter:
 |---|---|
 | SQL for product analytics | `analytics.py` — cohort matrix, day-anchored retention with censoring, funnel, DAU/WAU/MAU, ARPU in plain SQL |
 | Python data pipelines / ETL | `generator.py` → `ingestion.py` → modeled tables, idempotent reruns |
-| Data modeling | Events fact table + users dimension, cohort-week derivation |
+| Data modeling | Events fact table + users dimension, cohort-week derivation; incremental `daily_activity` model (watermark + lookback rebuild, full-refresh fallback) in `models.py` |
 | Data quality | Schema validation with rejection reasons, dedupe, late-event flagging |
 | Experimentation / A/B testing | `stats.py` — z-test, CIs, power/sample-size, peeking guardrails, CUPED variance reduction; `analytics.segment_experiment` — per-cohort rates with a standardized-diff Simpson's-paradox check |
 | Metrics & product sense | Retention vs. partial-week effects, stickiness, funnel drop-off |
@@ -127,8 +158,11 @@ p=0.0355; baseline 10% + 2-point MDE → 3,841 users/group at 80% power).
 - Demo data is synthetic with assumed behaviour parameters; the pipeline is
   the product, not the numbers.
 - SQLite, single-node: right for a portfolio/demo, not a warehouse. The SQL
-  is written to port, but there is no partitioning, orchestration, or
-  incremental modeling yet (dbt/Airflow would be the next step at scale).
+  is written to port, and `daily_activity` is modeled incrementally
+  (watermark + lookback, above), but there is no partitioning or
+  orchestration yet (dbt/Airflow would be the next step at scale), and an
+  event arriving after its day leaves the lookback window is only
+  corrected by a full refresh.
 - Segment checks cover cohort week only — the users dimension has no
   platform or acquisition-channel field, and inventing one for the demo
   would be fabrication. The Simpson check standardizes onto the pooled
