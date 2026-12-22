@@ -47,6 +47,12 @@ A/B test (activation): A 61.1% vs B 68.6%, diff +7.48%
 Segment check (experiment by cohort week): crude diff +7.5%,
   standardized diff (both variants re-weighted onto the same cohort
   mix) +7.4% — no Simpson's reversal; the headline is not a mix artefact
+
+Ratio metric (purchases per session, delta method): A 0.053 vs
+  B 0.058, diff +0.004 (95% CI -0.003 to +0.011), p=0.22 — not
+  significant: B activates more users, but purchases per session do
+  not measurably move. A ratio's variance comes from both counts
+  and their per-user correlation, not a proportion formula
 ```
 
 Dashboard + API:
@@ -58,7 +64,8 @@ uvicorn retentionlab.api:app --app-dir src   # http://127.0.0.1:8000
 Endpoints: `/metrics/cohorts`, `/metrics/retention-anchored`,
 `/metrics/funnel`, `/metrics/engagement`,
 `/metrics/revenue`, `/metrics/experiment`,
-`/metrics/experiment-segments`, `/metrics/daily-activity`, `/health`.
+`/metrics/experiment-segments`, `/metrics/experiment-ratio`,
+`/metrics/daily-activity`, `/health`.
 The dashboard is one
 static page with hand-rolled inline SVG — no CDN, works offline.
 
@@ -138,7 +145,7 @@ Design choices that matter:
 | Python data pipelines / ETL | `generator.py` → `ingestion.py` → modeled tables, idempotent reruns |
 | Data modeling | Events fact table + users dimension, cohort-week derivation; incremental `daily_activity` model (watermark + lookback rebuild, full-refresh fallback) in `models.py` |
 | Data quality | Schema validation with rejection reasons, dedupe, late-event flagging |
-| Experimentation / A/B testing | `stats.py` — z-test, CIs, power/sample-size, peeking guardrails, CUPED variance reduction; `analytics.segment_experiment` — per-cohort rates with a standardized-diff Simpson's-paradox check |
+| Experimentation / A/B testing | `stats.py` — z-test, CIs, power/sample-size, peeking guardrails, CUPED variance reduction, delta-method ratio metrics; `analytics.segment_experiment` — per-cohort rates with a standardized-diff Simpson's-paradox check; `analytics.experiment_ratio` — purchases-per-session by variant |
 | Metrics & product sense | Retention vs. partial-week effects, stickiness, funnel drop-off |
 | Dashboards / reporting | FastAPI endpoints, SVG dashboard, markdown report generator |
 | Testing & CI | Hand-computed fixture tests, known-value stats tests, GitHub Actions |
@@ -167,11 +174,15 @@ p=0.0355; baseline 10% + 2-point MDE → 3,841 users/group at 80% power).
   platform or acquisition-channel field, and inventing one for the demo
   would be fabrication. The Simpson check standardizes onto the pooled
   cohort mix; it does not adjust for anything unmeasured.
-- A/B module covers binary metrics plus CUPED for continuous/binary
-  outcomes. CUPED (`stats.cuped_ab_test`) is library-level, not applied to
+- A/B module covers binary metrics, CUPED for continuous/binary
+  outcomes, and ratio metrics via the delta method (`stats.ratio_ab_test`,
+  applied to purchases per session at `/metrics/experiment-ratio`).
+  The ratio population is users with at least one session — a user
+  with no sessions has no defined purchases-per-session and is not
+  silently counted as zero. CUPED (`stats.cuped_ab_test`) is library-level, not applied to
   the demo experiment: demo users are randomised at signup, so they have
   no pre-experiment covariate, and inventing one would be fabrication.
-  No ratio metrics or sequential alpha-spending boundaries yet — peeking
+  No sequential alpha-spending boundaries yet — peeking
   is warned about, not solved.
 - Week-0 retention reads low because late-week signups have a partial first
   week; the day-anchored view (`/metrics/retention-anchored`) complements

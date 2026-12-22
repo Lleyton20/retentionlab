@@ -139,3 +139,80 @@ def test_invalid_inputs_raise():
     with pytest.raises(ValueError):
         norm_ppf(1.5)
     assert math.isfinite(two_proportion_ztest(0, 100, 0, 100).p_value)
+import math
+import random
+
+import pytest
+
+from retentionlab.stats import ratio_ab_test
+
+
+def _expected_se(pairs, ratio):
+    n = len(pairs)
+    psi = [y - ratio * x for y, x in pairs]
+    mean_psi = sum(psi) / n
+    var = sum((p - mean_psi) ** 2 for p in psi) / (n - 1)
+    mean_x = sum(x for _, x in pairs) / n
+    return math.sqrt(var / (n * mean_x ** 2))
+
+
+def test_ratio_hand_computed():
+    control = [(1.0, 1.0), (0.0, 1.0), (1.0, 2.0), (0.0, 2.0)]
+    treatment = [(2.0, 2.0), (1.0, 1.0), (2.0, 4.0), (1.0, 2.0)]
+    r = ratio_ab_test(control, treatment)
+    # Totals: control 2/6, treatment 6/9.
+    assert r.control_ratio == pytest.approx(2 / 6)
+    assert r.treatment_ratio == pytest.approx(6 / 9)
+    assert r.absolute_diff == pytest.approx(6 / 9 - 2 / 6)
+    se = math.sqrt(_expected_se(control, 2 / 6) ** 2
+                   + _expected_se(treatment, 6 / 9) ** 2)
+    assert r.z_statistic == pytest.approx(r.absolute_diff / se)
+    assert r.ci_low == pytest.approx(r.absolute_diff - 1.959964 * se, abs=1e-4)
+    assert r.relative_lift_pct == pytest.approx(100.0)
+
+
+def test_ratio_denominator_one_equals_mean_difference():
+    # Denominator 1 for everyone: the ratio is just the per-user mean,
+    # and psi collapses to Y - mean(Y), the ordinary mean SE.
+    control = [(0.0, 1.0), (1.0, 1.0), (2.0, 1.0), (1.0, 1.0)]
+    treatment = [(2.0, 1.0), (2.0, 1.0), (3.0, 1.0), (1.0, 1.0)]
+    r = ratio_ab_test(control, treatment)
+    assert r.control_ratio == pytest.approx(1.0)
+    assert r.treatment_ratio == pytest.approx(2.0)
+
+
+def test_ratio_identical_groups_no_effect():
+    pairs = [(1.0, 2.0), (0.0, 1.0), (3.0, 4.0), (2.0, 3.0), (0.0, 2.0)]
+    r = ratio_ab_test(pairs, list(pairs))
+    assert r.absolute_diff == pytest.approx(0.0)
+    assert r.z_statistic == pytest.approx(0.0)
+    assert r.p_value == pytest.approx(1.0)
+    assert not r.significant
+
+
+def test_ratio_recovers_planted_effect():
+    rng = random.Random(11)
+    def group(lam_num):
+        pairs = []
+        for _ in range(600):
+            sessions = 1 + rng.randrange(5)
+            purchases = sum(1 for _ in range(sessions)
+                            if rng.random() < lam_num)
+            pairs.append((float(purchases), float(sessions)))
+        return pairs
+    r = ratio_ab_test(group(0.2), group(0.35))
+    assert r.control_ratio == pytest.approx(0.2, abs=0.04)
+    assert r.treatment_ratio == pytest.approx(0.35, abs=0.04)
+    assert r.significant
+
+
+def test_ratio_invalid_inputs_raise():
+    good = [(1.0, 1.0), (0.0, 2.0)]
+    with pytest.raises(ValueError):
+        ratio_ab_test([(1.0, 1.0)], good)
+    with pytest.raises(ValueError):
+        ratio_ab_test([(0.0, 0.0), (0.0, 0.0)], good)  # zero denominator mean
+    with pytest.raises(ValueError):
+        ratio_ab_test([(-1.0, 1.0), (0.0, 1.0)], good)
+    with pytest.raises(ValueError):
+        ratio_ab_test([(float("inf"), 1.0), (0.0, 1.0)], good)

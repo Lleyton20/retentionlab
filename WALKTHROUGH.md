@@ -185,3 +185,35 @@ partitioned events, ratio-metric delta method for experiments, a
 range/rolling retention variant alongside the two existing views, and
 more segment fields (platform, acquisition channel) once the event
 schema honestly carries them.
+
+## Ratio metrics with the delta method (added after the segment check)
+
+- **Why a ratio is not a proportion:** purchases per session is a ratio
+  of two random totals. Its variance depends on the variance of both
+  counts *and* on how they move together per user — heavy users have
+  more sessions and more purchases. Running the two-proportion z-test
+  on it, or treating the aggregate ratio as a simple mean, gets the
+  standard error wrong in a direction you cannot sign in advance.
+- **The delta method, in one line:** for R = mean(Y)/mean(X), form the
+  per-user linearized variable psi = Y − R·X; then
+  Var(R) ≈ Var(psi) / (n · mean(X)²). `stats.ratio_ab_test` takes
+  per-user (numerator, denominator) pairs — never just the two totals,
+  because the totals have thrown away the joint variation the method
+  needs. Users are the randomization unit, so per-user pairs are also
+  the unit the experiment actually randomized.
+- **The population choice is stated, not hidden:** purchases per
+  session is undefined for a user with zero sessions, so
+  `analytics.experiment_ratio` includes only users with ≥1 session
+  (demo: A 1,166 of ~2,000 assigned, B 1,341) and reports those counts
+  next to the result. Counting them as 0 would silently change the
+  metric being tested.
+- **Sanity anchor, pinned by a test:** when every denominator is 1,
+  the ratio collapses to the ordinary per-user mean and psi collapses
+  to Y − mean(Y) — the delta method must (and does) reproduce the
+  familiar mean-difference case.
+- **On the demo data the honest answer is "no effect found":**
+  A 0.053 vs B 0.058 purchases/session, diff +0.004 (95% CI −0.003 to
+  +0.011), p=0.22. Variant B's planted effect is on *activation*, and
+  the ratio check correctly refuses to invent a downstream purchase
+  effect from it — the same discipline as the Simpson check reporting
+  "no reversal" on this data.

@@ -288,6 +288,46 @@ def segment_experiment(conn: sqlite3.Connection,
     }
 
 
+def experiment_ratio_pairs(conn: sqlite3.Connection,
+                           numerator_event: str = "purchase",
+                           denominator_event: str = "session") -> dict:
+    """Per-user (numerator, denominator) pairs for a ratio metric.
+
+    One pair per user who generated at least one denominator event:
+    a user with zero sessions has no defined purchases-per-session,
+    so they are outside this metric's population — stated here rather
+    than silently counted as 0. The population size per variant is
+    returned alongside the pairs so the exclusion is visible.
+    """
+    pairs: dict[str, list[tuple[float, float]]] = {}
+    for variant in ("A", "B"):
+        rows = conn.execute("""
+            SELECT
+              (SELECT COUNT(*) FROM events e
+               WHERE e.user_id = u.user_id AND e.event_type = ?) AS num,
+              (SELECT COUNT(*) FROM events e
+               WHERE e.user_id = u.user_id AND e.event_type = ?) AS den
+            FROM users u WHERE u.variant = ?
+        """, (numerator_event, denominator_event, variant)).fetchall()
+        pairs[variant] = [(float(r["num"]), float(r["den"]))
+                          for r in rows if r["den"] > 0]
+    return pairs
+
+
+def experiment_ratio(conn: sqlite3.Connection,
+                     numerator_event: str = "purchase",
+                     denominator_event: str = "session") -> dict:
+    """Ratio-metric A/B test (delta method) over per-user pairs."""
+    from .stats import ratio_ab_test
+
+    pairs = experiment_ratio_pairs(conn, numerator_event, denominator_event)
+    result = ratio_ab_test(pairs["A"], pairs["B"])
+    return {"numerator_event": numerator_event,
+            "denominator_event": denominator_event,
+            "users": {"A": len(pairs["A"]), "B": len(pairs["B"])},
+            "result": result}
+
+
 def experiment_counts(conn: sqlite3.Connection,
                       metric_event: str = "activate") -> dict:
     """Per-variant denominators/numerators for the A/B test.

@@ -8,8 +8,10 @@ results against published calculator values.
 Covered: two-proportion z-test (pooled SE for the test, unpooled SE for the
 confidence interval — the standard pairing), relative lift, sample-size /
 power planning, a sequential-peeking warning, because checking a test
-daily until it "turns significant" is how false positives ship, and CUPED
-variance reduction for experiments that have a pre-experiment covariate.
+daily until it "turns significant" is how false positives ship, CUPED
+variance reduction for experiments that have a pre-experiment covariate,
+and a delta-method test for ratio metrics (purchases per session and
+friends), whose variance is not a proportion's variance.
 """
 
 from __future__ import annotations
@@ -279,6 +281,89 @@ def cuped_ab_test(control_outcomes: list[float], control_covariate: list[float],
         ci_low=diff - margin, ci_high=diff + margin,
         variance_reduction_pct=reduction, alpha=alpha,
         significant=p_value < alpha)
+
+
+@dataclass
+class RatioResult:
+    control_ratio: float
+    treatment_ratio: float
+    absolute_diff: float          # treatment - control, in ratio units
+    relative_lift_pct: float | None
+    z_statistic: float
+    p_value: float                # two-sided
+    ci_low: float                 # CI for absolute_diff
+    ci_high: float
+    alpha: float
+    significant: bool
+
+    def verdict(self) -> str:
+        direction = "higher" if self.absolute_diff > 0 else "lower"
+        if self.significant:
+            return (f"Treatment ratio is significantly {direction} "
+                    f"(p={self.p_value:.4g} < alpha={self.alpha}).")
+        return (f"No significant difference in the ratio "
+                f"(p={self.p_value:.4g} >= alpha={self.alpha}); the data "
+                f"is consistent with no effect.")
+
+
+def _ratio_and_se(pairs: list[tuple[float, float]]) -> tuple[float, float]:
+    """Ratio mean(Y)/mean(X) and its delta-method standard error.
+
+    Linearize each user as psi = Y - R*X. Then Var(R) is approximately
+    Var(psi) / (n * mean(X)^2): the ratio is a smooth function of two
+    means, and psi is its first-order (influence-function) form. This
+    is the standard delta method for ratio metrics — it accounts for
+    users who generate many denominator events also tending to generate
+    many numerator events, which a naive 'treat the ratio as a mean'
+    calculation misses.
+    """
+    n = len(pairs)
+    mean_y = sum(y for y, _ in pairs) / n
+    mean_x = sum(x for _, x in pairs) / n
+    if mean_x == 0:
+        raise ValueError("denominator mean must be non-zero")
+    ratio = mean_y / mean_x
+    psi = [y - ratio * x for y, x in pairs]
+    var_psi = _sample_variance(psi, _mean(psi))
+    return ratio, math.sqrt(var_psi / (n * mean_x ** 2))
+
+
+def ratio_ab_test(control_pairs: list[tuple[float, float]],
+                  treatment_pairs: list[tuple[float, float]],
+                  alpha: float = 0.05) -> RatioResult:
+    """A/B test for a ratio metric (e.g. purchases per session).
+
+    Each observation is one user's (numerator, denominator) pair over
+    the experiment — never an aggregate ratio, because the delta method
+    needs the per-user joint variation. Users are the randomization
+    unit, so per-user pairs keep the analysis at the unit the
+    experiment actually randomized.
+
+    The two groups are independent, so the SE of the difference is the
+    root-sum-of-squares of the two delta-method SEs; the test and CI
+    are the usual two-sided z pair on that SE.
+    """
+    for pairs in (control_pairs, treatment_pairs):
+        if len(pairs) < 2:
+            raise ValueError("each group needs at least 2 observations")
+        for y, x in pairs:
+            if not (math.isfinite(y) and math.isfinite(x)):
+                raise ValueError("numerator and denominator must be finite")
+            if y < 0 or x < 0:
+                raise ValueError("numerator and denominator must be >= 0")
+    ratio_c, se_c = _ratio_and_se(control_pairs)
+    ratio_t, se_t = _ratio_and_se(treatment_pairs)
+    diff = ratio_t - ratio_c
+    se = math.sqrt(se_c ** 2 + se_t ** 2)
+    z = diff / se if se else 0.0
+    p_value = 2 * (1 - norm_cdf(abs(z)))
+    margin = norm_ppf(1 - alpha / 2) * se
+    return RatioResult(
+        control_ratio=ratio_c, treatment_ratio=ratio_t, absolute_diff=diff,
+        relative_lift_pct=round(100 * diff / ratio_c, 2) if ratio_c else None,
+        z_statistic=z, p_value=p_value,
+        ci_low=diff - margin, ci_high=diff + margin,
+        alpha=alpha, significant=p_value < alpha)
 
 
 def peeking_warning(looks: int, alpha: float = 0.05) -> dict:

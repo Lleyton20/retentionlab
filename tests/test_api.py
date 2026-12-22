@@ -48,3 +48,16 @@ def test_dashboard_renders():
     assert "RetentionLab" in page.text
     assert "synthetic" in page.text
     assert "<svg" in page.text
+
+
+def test_experiment_ratio_endpoint():
+    body = client.get("/metrics/experiment-ratio").json()
+    assert body["numerator_event"] == "purchase"
+    assert body["denominator_event"] == "session"
+    assert body["users"]["A"] > 0 and body["users"]["B"] > 0
+    # Only sanity bounds are asserted — no assumption about how the
+    # generator's purchases relate to its sessions.
+    assert body["control_ratio"] >= 0
+    assert body["treatment_ratio"] >= 0
+    assert body["ci"][0] <= body["absolute_diff"] <= body["ci"][1]
+    assert body["verdict"]

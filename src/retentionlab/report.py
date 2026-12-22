@@ -96,6 +96,23 @@ def render_markdown(conn: sqlite3.Connection, ingest_summary: str = "") -> str:
               f"at nominal 5% — pre-register and analyse once.",
               ""]
 
+    ratio = analytics.experiment_ratio(conn)
+    rr = ratio["result"]
+    lines += ["## A/B test: purchases per session (ratio metric, delta method)", "",
+              "A ratio metric is not a proportion — its variance comes "
+              "from both counts and their per-user correlation, estimated "
+              "with the delta method over per-user (purchases, sessions) "
+              "pairs. Population: users with at least one session "
+              f"(A {ratio['users']['A']:,}, B {ratio['users']['B']:,}).",
+              "",
+              f"Control A: {rr.control_ratio:.3f} purchases/session. "
+              f"Treatment B: {rr.treatment_ratio:.3f}.",
+              f"Absolute diff {rr.absolute_diff:+.3f} "
+              f"(95% CI {rr.ci_low:+.3f} to {rr.ci_high:+.3f}), "
+              f"z={rr.z_statistic:.2f}, p={rr.p_value:.4g}.",
+              f"**Verdict:** {rr.verdict()}",
+              ""]
+
     seg = analytics.segment_experiment(conn)
     fmt = lambda v: "—" if v is None else f"{v:+.1%}"
     lines += ["## A/B test by cohort week (Simpson's-paradox check)", "",

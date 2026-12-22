@@ -79,6 +79,21 @@ def experiment_segments() -> dict:
     return analytics.segment_experiment(get_conn())
 
 
+@app.get("/metrics/experiment-ratio")
+def experiment_ratio() -> dict:
+    exp = analytics.experiment_ratio(get_conn())
+    r = exp["result"]
+    return {"numerator_event": exp["numerator_event"],
+            "denominator_event": exp["denominator_event"],
+            "users": exp["users"], "control_ratio": r.control_ratio,
+            "treatment_ratio": r.treatment_ratio,
+            "absolute_diff": r.absolute_diff,
+            "relative_lift_pct": r.relative_lift_pct,
+            "z_statistic": r.z_statistic, "p_value": r.p_value,
+            "ci": [r.ci_low, r.ci_high], "significant": r.significant,
+            "verdict": r.verdict()}
+
+
 @app.get("/metrics/experiment")
 def experiment() -> dict:
     exp = experiment_result(get_conn())
