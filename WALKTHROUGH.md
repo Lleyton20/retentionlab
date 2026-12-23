@@ -86,6 +86,29 @@ stronger correctness story than unverifiable real data.
   first session often lands the day after signup. Reading that correctly
   is the point of having both views.
 
+## Rolling (range) retention (added after the exact-day view)
+
+- **A third definition, on purpose:** retained in window N = at least one
+  session on any day from signup (D0) through signup + N, inclusive
+  (`analytics.rolling_retention`, `GET /metrics/retention-rolling`).
+  Exact-day asks "were they active on day 7 itself?"; rolling asks "did
+  they come back at all in their first week?" — the question most
+  onboarding discussions actually mean.
+- **Two properties are test-pinned, not just expected:** rolling values
+  are non-decreasing as the window widens (widening can only add users),
+  and rolling at N is always >= exact-day at N on the same data. The
+  hand-computed fixture pins the actual numbers (D0 50%, D0–1 75%,
+  D0–7 75% on four users), including the window-30 censoring case.
+- **Censoring is stricter than it looks:** a user enters window N's
+  denominator only once the *whole* window has elapsed
+  (signup + N ≤ latest event date) — the same rule as exact-day, so the
+  eligible counts match across views window-for-window (demo: 3,999 /
+  3,874 / 3,609 / 3,188 / 2,298 / 924). Counting a user in D0–30 before
+  their day 30 exists would understate the rate by construction.
+- **Demo gap is the lesson:** D0–7 rolling reads 60.7% vs exact-day
+  D7 20.4% on identical data. Neither is "the retention number" —
+  quoting one without naming the definition is how dashboards mislead.
+
 ## CUPED variance reduction (added after the basic A/B module)
 
 - **The idea (Deng, Xu, Kohavi & Walker, 2013):** if each user has a
@@ -181,10 +204,10 @@ stronger correctness story than unverifiable real data.
 
 dbt models + Airflow scheduling (the in-project incremental model above
 is the pattern, hand-rolled), warehouse (DuckDB/Postgres) with
-partitioned events, ratio-metric delta method for experiments, a
-range/rolling retention variant alongside the two existing views, and
-more segment fields (platform, acquisition channel) once the event
-schema honestly carries them.
+partitioned events, and more segment fields (platform, acquisition
+channel) once the event schema honestly carries them. (Shipped since
+this list was written: the ratio-metric delta method and the
+range/rolling retention variant.)
 
 ## Ratio metrics with the delta method (added after the segment check)
 

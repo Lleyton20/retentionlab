@@ -79,6 +79,32 @@ def test_anchored_retention_hand_computed(conn):
     assert anchored["retention"][4] is None
 
 
+def test_rolling_retention_hand_computed(conn):
+    # Same fixture sessions as the anchored test (latest 2026-09-27):
+    #  u1: D0, D8, D15 · u2: D1, D19 · u3: D0, D10 · u4: none
+    # Rolling counts a user once for any session inside D0..DN:
+    #  D0: u1,u3 = 50% · D0-1: +u2 = 75% · D0-7: still 75%
+    #  D0-14: u1 (D8), u3 (D10) already in — still 75%
+    rolling = analytics.rolling_retention(conn, windows=(0, 1, 7, 14, 30))
+    assert rolling["users"] == 4
+    assert rolling["retention"][:4] == [50.0, 75.0, 75.0, 75.0]
+    assert rolling["retained"][:4] == [2, 3, 3, 3]
+    assert rolling["eligible_users"][:4] == [4, 4, 4, 4]
+    # Window 30 has not fully elapsed for anyone: censored, not 0%.
+    assert rolling["eligible_users"][4] == 0
+    assert rolling["retention"][4] is None
+
+
+def test_rolling_is_monotonic_and_dominates_exact_day(conn):
+    rolling = analytics.rolling_retention(conn)
+    exact = analytics.anchored_retention(conn)
+    values = [v for v in rolling["retention"] if v is not None]
+    assert values == sorted(values)  # widening a window never loses a user
+    for roll, day in zip(rolling["retention"], exact["retention"]):
+        if roll is not None and day is not None:
+            assert roll >= day
+
+
 def test_funnel_hand_computed(conn):
     steps = {s["step"]: s for s in analytics.funnel(conn)}
     assert steps["signup"]["users"] == 4

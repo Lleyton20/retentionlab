@@ -26,6 +26,15 @@ def test_metric_endpoints():
     assert anchored["eligible_users"] == sorted(
         anchored["eligible_users"], reverse=True)
 
+    rolling = client.get("/metrics/retention-rolling").json()
+    assert rolling["windows_days"] == [0, 1, 3, 7, 14, 30, 60]
+    assert rolling["users"] == anchored["users"]
+    rolled = [v for v in rolling["retention"] if v is not None]
+    assert rolled == sorted(rolled)  # non-decreasing as windows widen
+    for roll, day in zip(rolling["retention"], anchored["retention"]):
+        if roll is not None and day is not None:
+            assert roll >= day
+
     eng = client.get("/metrics/engagement").json()
     assert eng["mau"] >= eng["wau"] >= eng["dau"] > 0
 

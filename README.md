@@ -37,6 +37,13 @@ Day-anchored retention (exact day since signup, per-day censoring):
   (D1 > D0 because activation takes hours — the first session often
   lands the next day; the calendar W0 above mixes both effects)
 
+Rolling retention (active on any day from signup through day N):
+  D0 9.7  D0-1 32.3  D0-3 51.1  D0-7 60.7  D0-14 63.3  D0-30 64.4
+  D0-60 67.3 — same eligible users per window as the exact-day view
+  (rolling answers "came back at all in the window?", so it reads
+  higher and never falls as the window widens; D0-7 60.7% vs the
+  exact-day D7 20.4% is the definition difference, not a discrepancy)
+
 Funnel: signup 3999 (100%) -> activate 2595 (64.9%) -> purchase 763 (19.1%)
 Engagement: DAU 162, WAU 1250, MAU 2212, stickiness 0.073
 Revenue: $32,128.57, ARPU $8.03, ARPPU $42.11
@@ -62,6 +69,7 @@ uvicorn retentionlab.api:app --app-dir src   # http://127.0.0.1:8000
 ```
 
 Endpoints: `/metrics/cohorts`, `/metrics/retention-anchored`,
+`/metrics/retention-rolling`,
 `/metrics/funnel`, `/metrics/engagement`,
 `/metrics/revenue`, `/metrics/experiment`,
 `/metrics/experiment-segments`, `/metrics/experiment-ratio`,
@@ -141,7 +149,7 @@ Design choices that matter:
 
 | JD ask | Where it lives here |
 |---|---|
-| SQL for product analytics | `analytics.py` — cohort matrix, day-anchored retention with censoring, funnel, DAU/WAU/MAU, ARPU in plain SQL |
+| SQL for product analytics | `analytics.py` — cohort matrix, day-anchored exact-day and rolling range retention with censoring, funnel, DAU/WAU/MAU, ARPU in plain SQL |
 | Python data pipelines / ETL | `generator.py` → `ingestion.py` → modeled tables, idempotent reruns |
 | Data modeling | Events fact table + users dimension, cohort-week derivation; incremental `daily_activity` model (watermark + lookback rebuild, full-refresh fallback) in `models.py` |
 | Data quality | Schema validation with rejection reasons, dedupe, late-event flagging |
@@ -185,10 +193,11 @@ p=0.0355; baseline 10% + 2-point MDE → 3,841 users/group at 80% power).
   No sequential alpha-spending boundaries yet — peeking
   is warned about, not solved.
 - Week-0 retention reads low because late-week signups have a partial first
-  week; the day-anchored view (`/metrics/retention-anchored`) complements
-  it, but is exact-day ("classic") retention — a range/rolling variant
-  (active any day in D0–D7) would read higher and answer a different
-  question.
+  week; two signup-anchored views complement it — exact-day
+  (`/metrics/retention-anchored`, active on exactly day N) and rolling
+  (`/metrics/retention-rolling`, active on any day in D0–DN). They answer
+  different questions and must never be mixed in one chart: on the demo
+  data D0–7 rolling reads 60.7% where exact-day D7 reads 20.4%.
 
 ## License
 

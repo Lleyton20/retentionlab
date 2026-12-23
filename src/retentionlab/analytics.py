@@ -103,6 +103,45 @@ def anchored_retention(conn: sqlite3.Connection,
             "retained": retained_counts, "eligible_users": eligible_counts}
 
 
+def rolling_retention(conn: sqlite3.Connection,
+                      windows: tuple[int, ...] = (0, 1, 3, 7, 14, 30, 60)) -> dict:
+    """Rolling (range) retention anchored to each user's signup day.
+
+    Retained in window N means the user had >=1 session on any day from
+    signup day (D0) through signup_date + N days, inclusive. This answers
+    a different question from the exact-day view: "did they come back at
+    all in their first week?" rather than "were they active on day 7
+    itself?" — so it always reads >= the exact-day value at the same N,
+    and is non-decreasing as the window widens.
+
+    Censoring matches the exact-day view: a user counts in window N's
+    denominator only once the whole window has elapsed
+    (signup_date + N <= latest event date). Windows nobody has fully
+    reached report None, never 0%.
+    """
+    latest = conn.execute("SELECT MAX(date(occurred_at)) FROM events").fetchone()[0]
+    users = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+    retention, retained_counts, eligible_counts = [], [], []
+    for window in windows:
+        eligible = conn.execute("""
+            SELECT COUNT(*) FROM users
+            WHERE date(signed_up_at, '+' || ? || ' days') <= date(?)
+        """, (window, latest)).fetchone()[0] if latest else 0
+        retained = conn.execute("""
+            SELECT COUNT(DISTINCT u.user_id) FROM users u
+            JOIN events e ON e.user_id = u.user_id AND e.event_type = 'session'
+            WHERE date(e.occurred_at) >= date(u.signed_up_at)
+              AND date(e.occurred_at) <= date(u.signed_up_at, '+' || ? || ' days')
+              AND date(u.signed_up_at, '+' || ? || ' days') <= date(?)
+        """, (window, window, latest)).fetchone()[0] if latest else 0
+        eligible_counts.append(eligible)
+        retained_counts.append(retained)
+        retention.append(round(100 * retained / eligible, 1) if eligible else None)
+    return {"as_of": latest, "users": users,
+            "windows_days": list(windows), "retention": retention,
+            "retained": retained_counts, "eligible_users": eligible_counts}
+
+
 def funnel(conn: sqlite3.Connection) -> list[dict]:
     steps = ["signup", "activate", "purchase"]
     counts = {}

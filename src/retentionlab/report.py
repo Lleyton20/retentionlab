@@ -57,6 +57,22 @@ def render_markdown(conn: sqlite3.Connection, ingest_summary: str = "") -> str:
                   str(n) for n in anchored["eligible_users"]) + " |",
               ""]
 
+    rolling = analytics.rolling_retention(conn)
+    lines += ["## Rolling retention (active on any day in D0–DN)", "",
+              "Range retention: a user counts if they had a session on "
+              "any day from signup through day N. It answers 'did they "
+              "come back at all in the window?', so it reads at or above "
+              "the exact-day view and never falls as the window widens. "
+              "A user counts only once the whole window has elapsed.",
+              "",
+              "| Window | " + " | ".join(f"D0–{d}" for d in rolling["windows_days"]) + " |",
+              "|" + "---|" * (len(rolling["windows_days"]) + 1),
+              "| Retained % | " + " | ".join(
+                  "—" if v is None else f"{v:.1f}" for v in rolling["retention"]) + " |",
+              "| Eligible users | " + " | ".join(
+                  str(n) for n in rolling["eligible_users"]) + " |",
+              ""]
+
     lines += ["## Funnel", "",
               "| Step | Users | From start | From previous | Drop-off |",
               "|---|---|---|---|---|"]

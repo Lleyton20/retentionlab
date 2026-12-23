@@ -50,6 +50,11 @@ def retention_anchored() -> dict:
     return analytics.anchored_retention(get_conn())
 
 
+@app.get("/metrics/retention-rolling")
+def retention_rolling() -> dict:
+    return analytics.rolling_retention(get_conn())
+
+
 @app.get("/metrics/funnel")
 def funnel() -> list[dict]:
     return analytics.funnel(get_conn())
@@ -135,6 +140,14 @@ def _anchored_line(conn: sqlite3.Connection) -> str:
     return " · ".join(parts)
 
 
+def _rolling_line(conn: sqlite3.Connection) -> str:
+    rolling = analytics.rolling_retention(conn)
+    parts = []
+    for day, value in zip(rolling["windows_days"], rolling["retention"]):
+        parts.append(f"D0–{day}: {'—' if value is None else f'{value:.1f}%'}")
+    return " · ".join(parts)
+
+
 def _segment_line(conn: sqlite3.Connection) -> str:
     seg = analytics.segment_experiment(conn)
     crude, std = seg["crude"]["diff"], seg["standardized"]["diff"]
@@ -197,6 +210,8 @@ p={r.p_value:.4g}</div>
 <h2>Cohort retention (% active)</h2>{_cohort_table(conn)}
 <h2>Day-anchored retention (exact day since signup)</h2>
 <p>{_anchored_line(conn)}</p>
+<h2>Rolling retention (active on any day in the window)</h2>
+<p>{_rolling_line(conn)}</p>
 <h2>Experiment by cohort week (Simpson check)</h2>
 <p>{_segment_line(conn)}</p>
 <h2>Funnel</h2>{_funnel_svg(conn)}
