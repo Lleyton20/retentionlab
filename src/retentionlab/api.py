@@ -99,6 +99,36 @@ def experiment_ratio() -> dict:
             "verdict": r.verdict()}
 
 
+@app.get("/metrics/experiment-sequential")
+def experiment_sequential(looks: int = 5, spending: str = "obf") -> dict:
+    """Lan-DeMets alpha-spending plan for monitoring an experiment.
+
+    Returns the boundary for each of ``looks`` equally spaced looks:
+    reject only if that look's |z| reaches its boundary, and the total
+    false-positive rate stays at alpha. This is a plan for a future
+    monitored run — the demo experiment was analysed once, at the end.
+    """
+    from fastapi import HTTPException
+
+    from .stats import sequential_boundaries
+
+    if not 1 <= looks <= 20:
+        raise HTTPException(status_code=422,
+                            detail="looks must be between 1 and 20")
+    fractions = [(i + 1) / looks for i in range(looks)]
+    try:
+        bounds = sequential_boundaries(fractions, spending=spending)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"spending": spending, "alpha": 0.05, "looks": looks,
+            "boundaries": [
+                {"look": b.look,
+                 "information_fraction": b.information_fraction,
+                 "cumulative_alpha_spent": round(b.cumulative_alpha_spent, 5),
+                 "boundary_z": round(b.boundary_z, 3),
+                 "nominal_p": round(b.nominal_p, 5)} for b in bounds]}
+
+
 @app.get("/metrics/experiment")
 def experiment() -> dict:
     exp = experiment_result(get_conn())

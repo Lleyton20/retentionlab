@@ -51,6 +51,13 @@ Revenue: $32,128.57, ARPU $8.03, ARPPU $42.11
 A/B test (activation): A 61.1% vs B 68.6%, diff +7.48%
   (95% CI +4.53% to +10.43%), relative lift +12.2%, z=4.95, p=7.3e-07
 
+Sequential plan (Lan-DeMets alpha-spending, O'Brien-Fleming, 5 equally
+  spaced looks): reject only if |z| ≥ 4.383 / 3.099 / 2.556 / 2.258 /
+  2.060 at 20/40/60/80/100% of the planned sample — peeking at the
+  fixed 1.96 line would inflate false positives, these boundaries keep
+  the total at 5%. (Plan only: the demo test was analysed once, at
+  the end; also served at /metrics/experiment-sequential)
+
 Segment check (experiment by cohort week): crude diff +7.5%,
   standardized diff (both variants re-weighted onto the same cohort
   mix) +7.4% — no Simpson's reversal; the headline is not a mix artefact
@@ -73,6 +80,7 @@ Endpoints: `/metrics/cohorts`, `/metrics/retention-anchored`,
 `/metrics/funnel`, `/metrics/engagement`,
 `/metrics/revenue`, `/metrics/experiment`,
 `/metrics/experiment-segments`, `/metrics/experiment-ratio`,
+`/metrics/experiment-sequential`,
 `/metrics/daily-activity`, `/health`.
 The dashboard is one
 static page with hand-rolled inline SVG — no CDN, works offline.
@@ -138,8 +146,10 @@ Design choices that matter:
 - **Statistics from scratch.** Two-proportion z-test (pooled SE for the
   test, unpooled for the CI), inverse normal CDF via rational approximation
   + Newton refinement, sample-size/power planning, a sequential-peeking
-  warning, and CUPED variance reduction (pooled theta, pre-experiment
-  covariate only). Pinned against published calculator values and
+  warning, Lan-DeMets alpha-spending boundaries (O'Brien-Fleming and
+  Pocock spending functions, solved by recursive numerical integration
+  and pinned to the published five-look table), and CUPED variance
+  reduction (pooled theta, pre-experiment covariate only). Pinned against published calculator values and
   hand-computed fixtures in tests.
 - **Zero-infrastructure core.** Generator, ingestion, analytics, and stats
   are Python stdlib + SQLite; FastAPI is only the serving layer. Every query
@@ -153,7 +163,7 @@ Design choices that matter:
 | Python data pipelines / ETL | `generator.py` → `ingestion.py` → modeled tables, idempotent reruns |
 | Data modeling | Events fact table + users dimension, cohort-week derivation; incremental `daily_activity` model (watermark + lookback rebuild, full-refresh fallback) in `models.py` |
 | Data quality | Schema validation with rejection reasons, dedupe, late-event flagging |
-| Experimentation / A/B testing | `stats.py` — z-test, CIs, power/sample-size, peeking guardrails, CUPED variance reduction, delta-method ratio metrics; `analytics.segment_experiment` — per-cohort rates with a standardized-diff Simpson's-paradox check; `analytics.experiment_ratio` — purchases-per-session by variant |
+| Experimentation / A/B testing | `stats.py` — z-test, CIs, power/sample-size, peeking guardrails, Lan-DeMets alpha-spending sequential boundaries, CUPED variance reduction, delta-method ratio metrics; `analytics.segment_experiment` — per-cohort rates with a standardized-diff Simpson's-paradox check; `analytics.experiment_ratio` — purchases-per-session by variant |
 | Metrics & product sense | Retention vs. partial-week effects, stickiness, funnel drop-off |
 | Dashboards / reporting | FastAPI endpoints, SVG dashboard, markdown report generator |
 | Testing & CI | Hand-computed fixture tests, known-value stats tests, GitHub Actions |
@@ -190,8 +200,14 @@ p=0.0355; baseline 10% + 2-point MDE → 3,841 users/group at 80% power).
   silently counted as zero. CUPED (`stats.cuped_ab_test`) is library-level, not applied to
   the demo experiment: demo users are randomised at signup, so they have
   no pre-experiment covariate, and inventing one would be fabrication.
-  No sequential alpha-spending boundaries yet — peeking
-  is warned about, not solved.
+  Sequential monitoring is solved with Lan-DeMets alpha-spending
+  boundaries (`stats.sequential_boundaries`, O'Brien-Fleming and
+  Pocock spending), computed by recursive numerical integration on a
+  0.02-step Brownian grid — boundaries are accurate to roughly ±0.02
+  against published tables, not to machine precision. The plan is only
+  valid when its looks and spending function are chosen independently
+  of the results; the demo experiment was analysed once, so the plan
+  in the report is shown as a plan, never applied retroactively.
 - Week-0 retention reads low because late-week signups have a partial first
   week; two signup-anchored views complement it — exact-day
   (`/metrics/retention-anchored`, active on exactly day N) and rolling

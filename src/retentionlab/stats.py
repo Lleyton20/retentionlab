@@ -10,8 +10,11 @@ confidence interval — the standard pairing), relative lift, sample-size /
 power planning, a sequential-peeking warning, because checking a test
 daily until it "turns significant" is how false positives ship, CUPED
 variance reduction for experiments that have a pre-experiment covariate,
-and a delta-method test for ratio metrics (purchases per session and
-friends), whose variance is not a proportion's variance.
+a delta-method test for ratio metrics (purchases per session and
+friends), whose variance is not a proportion's variance, and
+Lan-DeMets alpha-spending sequential boundaries (O'Brien-Fleming and
+Pocock spending functions), so a test that must be monitored while it
+runs can peek without inflating its false-positive rate.
 """
 
 from __future__ import annotations
@@ -385,3 +388,194 @@ def peeking_warning(looks: int, alpha: float = 0.05) -> dict:
         "advice": ("Pre-register the sample size and analyse once, or use a "
                    "sequential method (alpha-spending) if you must peek."),
     }
+
+
+_SPENDING_FUNCTIONS = ("obf", "pocock")
+
+
+def alpha_spending(information_fraction: float, alpha: float = 0.05,
+                   spending: str = "obf") -> float:
+    """Cumulative type-I error spent by information fraction ``t``.
+
+    Lan & DeMets (1983): instead of fixing the number of looks in
+    advance, a *spending function* says how much of the total alpha may
+    be used up by each fraction of the planned information (roughly,
+    fraction of the planned sample observed so far). Two standard
+    shapes:
+
+    - ``"obf"`` (O'Brien-Fleming-like): alpha*(t) =
+      2 * (1 - Phi(z_{alpha/2} / sqrt(t))) — spends almost nothing
+      early, so early boundaries are extreme and the final boundary
+      stays close to the fixed-sample one.
+    - ``"pocock"`` (Pocock-like): alpha*(t) =
+      alpha * ln(1 + (e - 1) * t) — spends steadily, so every look
+      gets a similar, moderately strict boundary.
+
+    Both spend exactly ``alpha`` at t = 1 and 0 at t = 0.
+    """
+    if not 0 < information_fraction <= 1:
+        raise ValueError("information fraction must be in (0, 1]")
+    if not 0 < alpha < 1:
+        raise ValueError("alpha must be in (0, 1)")
+    if spending == "obf":
+        if information_fraction == 1:
+            return alpha
+        z = norm_ppf(1 - alpha / 2)
+        return 2 * (1 - norm_cdf(z / math.sqrt(information_fraction)))
+    if spending == "pocock":
+        return alpha * math.log(1 + (math.e - 1) * information_fraction)
+    raise ValueError(f"unknown spending function: {spending!r} "
+                     f"(choose from {_SPENDING_FUNCTIONS})")
+
+
+@dataclass
+class SequentialBoundary:
+    look: int                     # 1-based look number
+    information_fraction: float
+    cumulative_alpha_spent: float
+    alpha_spent_this_look: float
+    boundary_z: float             # reject the null if |z| >= boundary_z
+    nominal_p: float              # two-sided p that boundary_z corresponds to
+
+
+def _phi(x: float) -> float:
+    return math.exp(-x * x / 2) / math.sqrt(2 * math.pi)
+
+
+def sequential_boundaries(information_fractions: list[float],
+                          alpha: float = 0.05,
+                          spending: str = "obf") -> list[SequentialBoundary]:
+    """Two-sided sequential boundaries for the given look times.
+
+    Each boundary is solved so the *cumulative* probability of having
+    rejected a true null by that look equals the spending function's
+    cumulative alpha at that information fraction. The sequential
+    z-statistics are correlated (look k's statistic reuses looks
+    1..k-1's data), so the boundaries cannot be read off the spending
+    increments one look at a time: they are computed by recursive
+    numerical integration (the Armitage-McPherson-Rowe recursion, as
+    used by Lan-DeMets software) over the Brownian-motion form of the
+    test statistic. The surviving statistic's density is carried on a
+    uniform grid in Brownian space (step 0.02 over [-5, 5]); each
+    look's density is the convolution of the surviving density with
+    the Gaussian increment, and the boundary is bisected until the
+    truncated tail mass matches the alpha increment for that look.
+    Grid quantisation limits boundary accuracy to roughly ±0.02,
+    which the tests allow for against published Lan-DeMets tables
+    (five equally spaced looks, alpha 0.05, O'Brien-Fleming spending:
+    4.383, 3.099, 2.556, 2.258, 2.060).
+
+    The plan is only valid if the looks and the spending function are
+    chosen before (or independently of) the results — picking look
+    times after seeing a near-significant z spends alpha the function
+    never budgeted for.
+    """
+    fractions = list(information_fractions)
+    if not fractions:
+        raise ValueError("need at least one look")
+    if any(not 0 < t <= 1 for t in fractions) \
+            or any(b <= a for a, b in zip(fractions, fractions[1:])):
+        raise ValueError("information fractions must be strictly "
+                         "increasing and in (0, 1]")
+    if spending not in _SPENDING_FUNCTIONS:
+        raise ValueError(f"unknown spending function: {spending!r} "
+                         f"(choose from {_SPENDING_FUNCTIONS})")
+    alpha_spending(fractions[0], alpha, spending)  # validates alpha
+
+    grid_n, grid_r = 501, 5.0
+    xs = [-grid_r + 2 * grid_r * i / (grid_n - 1) for i in range(grid_n)]
+    dx = xs[1] - xs[0]
+    surviving: list[float] | None = None  # density over Brownian value
+    t_prev, spent_prev = 0.0, 0.0
+    boundaries: list[SequentialBoundary] = []
+    for look, t in enumerate(fractions, start=1):
+        spent = alpha_spending(t, alpha, spending)
+        target = spent - spent_prev
+        dt = t - t_prev
+        if surviving is None:
+            sd = math.sqrt(t)
+            density = [_phi(x / sd) / sd for x in xs]
+        else:
+            sd = math.sqrt(dt)
+            kernel = [_phi(j * dx / sd) / sd
+                      for j in range(-(grid_n - 1), grid_n)]
+            density = []
+            for i in range(grid_n):
+                acc = 0.0
+                for j, prev in enumerate(surviving):
+                    if prev:
+                        acc += prev * kernel[i - j + grid_n - 1]
+                density.append(acc * dx)
+
+        def tail_mass(bound: float) -> float:
+            return sum(h * dx for x, h in zip(xs, density) if abs(x) > bound)
+
+        lo, hi = 0.0, grid_r
+        for _ in range(35):
+            mid = (lo + hi) / 2
+            if tail_mass(mid) > target:
+                lo = mid
+            else:
+                hi = mid
+        bound = (lo + hi) / 2
+        boundary_z = bound / math.sqrt(t)
+        surviving = [h if abs(x) <= bound else 0.0
+                     for x, h in zip(xs, density)]
+        boundaries.append(SequentialBoundary(
+            look=look, information_fraction=t,
+            cumulative_alpha_spent=spent,
+            alpha_spent_this_look=spent - spent_prev,
+            boundary_z=boundary_z,
+            nominal_p=2 * (1 - norm_cdf(boundary_z))))
+        t_prev, spent_prev = t, spent
+    return boundaries
+
+
+@dataclass
+class SequentialDecision:
+    stopped: bool                 # a boundary was crossed
+    stop_look: int | None         # 1-based look of the crossing, if any
+    completed: bool               # every planned look was observed
+    verdict: str
+
+
+def sequential_decision(z_statistics: list[float],
+                        information_fractions: list[float],
+                        alpha: float = 0.05,
+                        spending: str = "obf") -> SequentialDecision:
+    """Apply a sequential plan to the z-statistics seen so far.
+
+    ``z_statistics[k]`` is the test statistic computed at look k+1
+    using all data up to that look (not an increment). The experiment
+    stops and rejects the null at the first look whose |z| reaches
+    that look's boundary; surviving every planned look without a
+    crossing is a completed non-rejection — never "proof of no
+    effect", exactly as in a fixed-sample test.
+    """
+    if len(z_statistics) != len(information_fractions):
+        raise ValueError("need one z-statistic per information fraction")
+    if not z_statistics:
+        raise ValueError("need at least one look")
+    if not all(math.isfinite(z) for z in z_statistics):
+        raise ValueError("z-statistics must be finite numbers")
+    boundaries = sequential_boundaries(information_fractions, alpha, spending)
+    for z, boundary in zip(z_statistics, boundaries):
+        if abs(z) >= boundary.boundary_z:
+            return SequentialDecision(
+                stopped=True, stop_look=boundary.look, completed=True,
+                verdict=(f"Boundary crossed at look {boundary.look} "
+                         f"(|z|={abs(z):.3f} >= {boundary.boundary_z:.3f}); "
+                         f"stop and reject the null. Total alpha spent: "
+                         f"{boundary.cumulative_alpha_spent:.4f} of "
+                         f"{alpha}."))
+    completed = len(z_statistics) == len(information_fractions) \
+        and information_fractions[-1] == 1
+    if completed:
+        verdict = ("All planned looks completed without crossing a "
+                   "boundary; do not reject the null.")
+    else:
+        verdict = (f"No boundary crossed in the first "
+                   f"{len(z_statistics)} look(s); continue to the next "
+                   f"planned look.")
+    return SequentialDecision(stopped=False, stop_look=None,
+                              completed=completed, verdict=verdict)

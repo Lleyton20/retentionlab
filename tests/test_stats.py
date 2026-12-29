@@ -216,3 +216,89 @@ def test_ratio_invalid_inputs_raise():
         ratio_ab_test([(-1.0, 1.0), (0.0, 1.0)], good)
     with pytest.raises(ValueError):
         ratio_ab_test([(float("inf"), 1.0), (0.0, 1.0)], good)
+import pytest
+
+from retentionlab.stats import (alpha_spending, sequential_boundaries,
+                                sequential_decision)
+
+
+def test_alpha_spending_endpoints_and_shapes():
+    for spending in ("obf", "pocock"):
+        assert alpha_spending(1.0, 0.05, spending) == pytest.approx(0.05)
+    # O'Brien-Fleming spends almost nothing early.
+    assert alpha_spending(0.2, 0.05, "obf") < 0.001
+    # Pocock hand-computed: 0.05 * ln(1 + (e-1)*0.5) = 0.05 * ln(1.8591).
+    import math
+    assert alpha_spending(0.5, 0.05, "pocock") == pytest.approx(
+        0.05 * math.log(1 + (math.e - 1) * 0.5))
+    # Cumulative spending never decreases.
+    ts = [0.1, 0.3, 0.5, 0.8, 1.0]
+    for spending in ("obf", "pocock"):
+        spent = [alpha_spending(t, 0.05, spending) for t in ts]
+        assert spent == sorted(spent)
+
+
+def test_sequential_single_look_is_fixed_sample():
+    (b,) = sequential_boundaries([1.0])
+    assert b.boundary_z == pytest.approx(1.959964, abs=0.02)
+    assert b.nominal_p == pytest.approx(0.05, abs=0.002)
+    assert b.cumulative_alpha_spent == pytest.approx(0.05)
+
+
+def test_sequential_obf_matches_published_lan_demets_table():
+    # Published Lan-DeMets O'Brien-Fleming boundaries, five equally
+    # spaced looks, two-sided alpha 0.05 (grid tolerance +-0.03).
+    bounds = sequential_boundaries([0.2, 0.4, 0.6, 0.8, 1.0], spending="obf")
+    expected = [4.383, 3.099, 2.556, 2.258, 2.060]
+    for b, want in zip(bounds, expected):
+        assert b.boundary_z == pytest.approx(want, abs=0.03)
+    zs = [b.boundary_z for b in bounds]
+    assert zs == sorted(zs, reverse=True)  # OBF boundaries relax over time
+    assert bounds[-1].boundary_z > 1.959964  # final look pays for the peeks
+    assert bounds[-1].cumulative_alpha_spent == pytest.approx(0.05)
+    assert sum(b.alpha_spent_this_look for b in bounds) == pytest.approx(0.05)
+
+
+def test_sequential_pocock_boundaries_near_constant():
+    bounds = sequential_boundaries([0.2, 0.4, 0.6, 0.8, 1.0],
+                                   spending="pocock")
+    zs = [b.boundary_z for b in bounds]
+    # Pocock spends steadily: every boundary sits near the published
+    # ~2.41 and the spread across looks is small.
+    assert max(zs) - min(zs) < 0.1
+    for z in zs:
+        assert z == pytest.approx(2.41, abs=0.06)
+    assert bounds[-1].cumulative_alpha_spent == pytest.approx(0.05)
+
+
+def test_sequential_decision_crossing_and_completion():
+    fracs = [0.5, 1.0]
+    # z=1.0 at look 1 is nowhere near the OBF first boundary (~2.77);
+    # z=2.5 at the final look clears its ~2.0 boundary.
+    d = sequential_decision([1.0, 2.5], fracs, spending="obf")
+    assert d.stopped and d.stop_look == 2
+    # A z that would be "significant" in a fixed test (2.1) at look 1
+    # must NOT stop an OBF plan — that restraint is the whole point.
+    early = sequential_decision([2.1], [0.5], spending="obf")
+    assert not early.stopped and not early.completed
+    done = sequential_decision([1.0, 1.5], fracs, spending="obf")
+    assert not done.stopped and done.completed
+
+
+def test_sequential_invalid_inputs_raise():
+    with pytest.raises(ValueError):
+        alpha_spending(0.0)
+    with pytest.raises(ValueError):
+        alpha_spending(0.5, spending="bonferroni")
+    with pytest.raises(ValueError):
+        sequential_boundaries([])
+    with pytest.raises(ValueError):
+        sequential_boundaries([0.5, 0.5])
+    with pytest.raises(ValueError):
+        sequential_boundaries([0.5, 1.5])
+    with pytest.raises(ValueError):
+        sequential_boundaries([1.0], alpha=1.5)
+    with pytest.raises(ValueError):
+        sequential_decision([1.0], [0.5, 1.0])
+    with pytest.raises(ValueError):
+        sequential_decision([float("nan")], [1.0])

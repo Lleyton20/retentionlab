@@ -5,7 +5,8 @@ from __future__ import annotations
 import sqlite3
 
 from . import analytics
-from .stats import peeking_warning, sample_size_per_group, two_proportion_ztest
+from .stats import (peeking_warning, sample_size_per_group,
+                    sequential_boundaries, two_proportion_ztest)
 
 
 def experiment_result(conn: sqlite3.Connection) -> dict:
@@ -111,6 +112,22 @@ def render_markdown(conn: sqlite3.Connection, ingest_summary: str = "") -> str:
               f"rate to ~{peeking_warning(10)['approx_false_positive_rate']:.0%} "
               f"at nominal 5% — pre-register and analyse once.",
               ""]
+
+    seq = sequential_boundaries([0.2, 0.4, 0.6, 0.8, 1.0], spending="obf")
+    lines += ["## Sequential monitoring plan (Lan-DeMets, O'Brien-Fleming)", "",
+              "If this experiment had to be watched while it ran, five "
+              "equally spaced looks under an O'Brien-Fleming spending "
+              "function would keep the total false-positive rate at 5% — "
+              "at the price of these boundaries, far stricter than 1.96 "
+              "early on. The demo experiment above was analysed once, at "
+              "the end; this plan is not applied to it retroactively.",
+              "",
+              "| Look | Information | Alpha spent (cum.) | Reject if |z| ≥ |",
+              "|---|---|---|---|"]
+    for b in seq:
+        lines.append(f"| {b.look} | {b.information_fraction:.0%} | "
+                     f"{b.cumulative_alpha_spent:.4f} | {b.boundary_z:.3f} |")
+    lines += [""]
 
     ratio = analytics.experiment_ratio(conn)
     rr = ratio["result"]

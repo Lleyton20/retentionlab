@@ -1,3 +1,4 @@
+import pytest
 from fastapi.testclient import TestClient
 
 from retentionlab.api import app
@@ -57,6 +58,25 @@ def test_dashboard_renders():
     assert "RetentionLab" in page.text
     assert "synthetic" in page.text
     assert "<svg" in page.text
+
+
+def test_experiment_sequential_endpoint():
+    body = client.get("/metrics/experiment-sequential").json()
+    assert body["spending"] == "obf" and body["looks"] == 5
+    bounds = body["boundaries"]
+    assert len(bounds) == 5
+    # Published Lan-DeMets OBF shape: strict early, relaxing, total 5%.
+    assert bounds[0]["boundary_z"] > 4.0
+    assert bounds[-1]["boundary_z"] < bounds[0]["boundary_z"]
+    assert bounds[-1]["cumulative_alpha_spent"] == pytest.approx(0.05)
+    pocock = client.get(
+        "/metrics/experiment-sequential?spending=pocock").json()
+    zs = [b["boundary_z"] for b in pocock["boundaries"]]
+    assert max(zs) - min(zs) < 0.1
+    assert client.get(
+        "/metrics/experiment-sequential?looks=0").status_code == 422
+    assert client.get(
+        "/metrics/experiment-sequential?spending=nope").status_code == 422
 
 
 def test_experiment_ratio_endpoint():

@@ -64,7 +64,45 @@ stronger correctness story than unverifiable real data.
 - **Peeking:** checking daily for 10 days at α=0.05 inflates false
   positives to ~40% (independence approximation; correlated looks make it
   somewhat less, still far above 5%). The module warns and gives the
-  Bonferroni fix; proper alpha-spending is named as future work.
+  Bonferroni fix; proper alpha-spending is implemented below.
+
+## Sequential boundaries — Lan-DeMets alpha-spending (added after the ratio metric)
+
+- **The problem it solves:** a team that must watch an experiment while
+  it runs cannot reuse the fixed-sample 1.96 line at every look — each
+  reuse spends false-positive budget nobody accounted for. A spending
+  function decides *in advance* how the total α=0.05 is rationed over
+  information time (fraction of planned sample observed).
+- **Two shapes, two philosophies:** O'Brien-Fleming spending
+  (2·(1−Φ(z_{α/2}/√t))) spends almost nothing early — five equally
+  spaced looks get boundaries 4.383, 3.099, 2.556, 2.258, 2.060, so an
+  early stop needs overwhelming evidence and the final look barely
+  pays for the peeks. Pocock spending (α·ln(1+(e−1)t)) spends steadily
+  — boundaries stay near 2.41 at every look: easier to stop early,
+  stricter at the end.
+- **Why the boundaries need recursion, not a formula:** sequential
+  z-statistics are correlated — look 3's statistic contains looks 1–2's
+  data — so each boundary must be solved against the *joint*
+  distribution. `sequential_boundaries` carries the surviving
+  statistic's density through the Armitage-McPherson-Rowe recursion in
+  Brownian-motion space (each look convolves the surviving density
+  with the Gaussian increment) and bisects the boundary until the
+  truncated tail mass equals that look's spending increment.
+- **Verification, not vibes:** one look returns exactly the
+  fixed-sample 1.96; five OBF looks reproduce the published Lan-DeMets
+  table to ±0.03; Pocock looks come out near-constant, as they should.
+  The grid (0.02 steps over [−5, 5]) caps accuracy at roughly ±0.02 —
+  stated, not hidden.
+- **The discipline is part of the feature:** boundaries protect α only
+  if look times and the spending function are chosen independently of
+  the results. The demo experiment was analysed once, at the end, so
+  the report (`## Sequential monitoring plan`) and
+  `GET /metrics/experiment-sequential` present the five-look plan as a
+  plan — it is never back-applied to the demo's z=4.95 to claim an
+  early stop that never happened. `sequential_decision` applies a
+  plan to observed looks: a fixed-test-significant z=2.1 at half the
+  information does *not* stop an OBF plan (boundary ≈2.77), and the
+  tests pin exactly that restraint.
 
 ## Day-anchored retention (added after the calendar cohorts)
 
