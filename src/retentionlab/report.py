@@ -113,6 +113,24 @@ def render_markdown(conn: sqlite3.Connection, ingest_summary: str = "") -> str:
               f"at nominal 5% — pre-register and analyse once.",
               ""]
 
+    srm = analytics.experiment_srm(conn)
+    lines += ["## Randomisation check (sample ratio mismatch)", "",
+              "Before any result above is read: the assignment counts "
+              "are chi-square-tested against the configured 50/50 split. "
+              "A mismatch would mean the randomisation (or its logging) "
+              "is broken and no result from this experiment should be "
+              "trusted until it is fixed. The alarm threshold is "
+              "alpha=0.001 — assignment counts are large, so this is a "
+              "data-quality gate, not an effect test.",
+              "",
+              f"Assigned: A {srm['observed'][0]:,}, B "
+              f"{srm['observed'][1]:,} (expected "
+              f"{srm['expected_counts'][0]:,.1f} each). "
+              f"chi2={srm['chi_square']:.2f}, df="
+              f"{srm['degrees_of_freedom']}, p={srm['p_value']:.4g}.",
+              f"**Verdict:** {srm['verdict']}",
+              ""]
+
     seq = sequential_boundaries([0.2, 0.4, 0.6, 0.8, 1.0], spending="obf")
     lines += ["## Sequential monitoring plan (Lan-DeMets, O'Brien-Fleming)", "",
               "If this experiment had to be watched while it ran, five "

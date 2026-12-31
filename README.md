@@ -51,6 +51,13 @@ Revenue: $32,128.57, ARPU $8.03, ARPPU $42.11
 A/B test (activation): A 61.1% vs B 68.6%, diff +7.48%
   (95% CI +4.53% to +10.43%), relative lift +12.2%, z=4.95, p=7.3e-07
 
+Randomisation check (sample ratio mismatch, chi-square): assigned
+  A 1,986 / B 2,013 against the configured 50/50 split (expected
+  1,999.5 each) — chi2=0.18, p=0.67, no mismatch at the strict
+  alpha=0.001 alarm threshold. A split that is not the configured
+  split means the randomisation is broken and no result should be
+  trusted until it is fixed, so this gate runs before results are read
+
 Sequential plan (Lan-DeMets alpha-spending, O'Brien-Fleming, 5 equally
   spaced looks): reject only if |z| ≥ 4.383 / 3.099 / 2.556 / 2.258 /
   2.060 at 20/40/60/80/100% of the planned sample — peeking at the
@@ -80,7 +87,7 @@ Endpoints: `/metrics/cohorts`, `/metrics/retention-anchored`,
 `/metrics/funnel`, `/metrics/engagement`,
 `/metrics/revenue`, `/metrics/experiment`,
 `/metrics/experiment-segments`, `/metrics/experiment-ratio`,
-`/metrics/experiment-sequential`,
+`/metrics/experiment-sequential`, `/metrics/experiment-srm`,
 `/metrics/daily-activity`, `/health`.
 The dashboard is one
 static page with hand-rolled inline SVG — no CDN, works offline.
@@ -149,7 +156,7 @@ Design choices that matter:
   warning, Lan-DeMets alpha-spending boundaries (O'Brien-Fleming and
   Pocock spending functions, solved by recursive numerical integration
   and pinned to the published five-look table), and CUPED variance
-  reduction (pooled theta, pre-experiment covariate only). Pinned against published calculator values and
+  reduction (pooled theta, pre-experiment covariate only), plus a chi-square sample-ratio-mismatch check on the assignment counts (chi-square survival function from scratch via the incomplete gamma function). Pinned against published calculator values and
   hand-computed fixtures in tests.
 - **Zero-infrastructure core.** Generator, ingestion, analytics, and stats
   are Python stdlib + SQLite; FastAPI is only the serving layer. Every query
@@ -163,7 +170,7 @@ Design choices that matter:
 | Python data pipelines / ETL | `generator.py` → `ingestion.py` → modeled tables, idempotent reruns |
 | Data modeling | Events fact table + users dimension, cohort-week derivation; incremental `daily_activity` model (watermark + lookback rebuild, full-refresh fallback) in `models.py` |
 | Data quality | Schema validation with rejection reasons, dedupe, late-event flagging |
-| Experimentation / A/B testing | `stats.py` — z-test, CIs, power/sample-size, peeking guardrails, Lan-DeMets alpha-spending sequential boundaries, CUPED variance reduction, delta-method ratio metrics; `analytics.segment_experiment` — per-cohort rates with a standardized-diff Simpson's-paradox check; `analytics.experiment_ratio` — purchases-per-session by variant |
+| Experimentation / A/B testing | `stats.py` — z-test, CIs, power/sample-size, peeking guardrails, Lan-DeMets alpha-spending sequential boundaries, CUPED variance reduction, delta-method ratio metrics, chi-square sample-ratio-mismatch (SRM) randomisation check; `analytics.segment_experiment` — per-cohort rates with a standardized-diff Simpson's-paradox check; `analytics.experiment_ratio` — purchases-per-session by variant; `analytics.experiment_srm` — SRM at `/metrics/experiment-srm` |
 | Metrics & product sense | Retention vs. partial-week effects, stickiness, funnel drop-off |
 | Dashboards / reporting | FastAPI endpoints, SVG dashboard, markdown report generator |
 | Testing & CI | Hand-computed fixture tests, known-value stats tests, GitHub Actions |
@@ -208,6 +215,12 @@ p=0.0355; baseline 10% + 2-point MDE → 3,841 users/group at 80% power).
   valid when its looks and spending function are chosen independently
   of the results; the demo experiment was analysed once, so the plan
   in the report is shown as a plan, never applied retroactively.
+- The SRM check (`stats.sample_ratio_mismatch`) tests only the
+  assignment *counts* against the configured proportions — a pass is
+  consistency with the configured split, never proof the randomisation
+  is correct (a bug that swaps variants after assignment, for example,
+  keeps the counts perfect). Expected counts under 5 are refused,
+  because the chi-square approximation cannot support a p-value there.
 - Week-0 retention reads low because late-week signups have a partial first
   week; two signup-anchored views complement it — exact-day
   (`/metrics/retention-anchored`, active on exactly day N) and rolling

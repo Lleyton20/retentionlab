@@ -129,6 +129,11 @@ def experiment_sequential(looks: int = 5, spending: str = "obf") -> dict:
                  "nominal_p": round(b.nominal_p, 5)} for b in bounds]}
 
 
+@app.get("/metrics/experiment-srm")
+def experiment_srm() -> dict:
+    return analytics.experiment_srm(get_conn())
+
+
 @app.get("/metrics/experiment")
 def experiment() -> dict:
     exp = experiment_result(get_conn())
@@ -244,6 +249,8 @@ p={r.p_value:.4g}</div>
 <p>{_rolling_line(conn)}</p>
 <h2>Experiment by cohort week (Simpson check)</h2>
 <p>{_segment_line(conn)}</p>
+<h2>Randomisation check (sample ratio mismatch)</h2>
+<p>{html.escape(analytics.experiment_srm(conn)['verdict'])}</p>
 <h2>Funnel</h2>{_funnel_svg(conn)}
 <p>{html.escape(r.verdict())}</p>
 </body></html>"""

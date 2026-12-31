@@ -367,6 +367,29 @@ def experiment_ratio(conn: sqlite3.Connection,
             "result": result}
 
 
+def experiment_srm(conn: sqlite3.Connection, alpha: float = 0.001) -> dict:
+    """Sample-ratio-mismatch check on the demo experiment's assignment.
+
+    The generator randomises 50/50, so the configured proportions are
+    equal halves — stated here, not inferred from the observed counts
+    (inferring them would make the check pass by construction). Counts
+    come from the users dimension: everyone randomised, whether or not
+    they ever activated.
+    """
+    from .stats import sample_ratio_mismatch
+
+    counts = experiment_counts(conn)
+    observed = [counts["A"]["assigned"], counts["B"]["assigned"]]
+    result = sample_ratio_mismatch(observed, [0.5, 0.5], alpha=alpha)
+    return {"variants": ["A", "B"], "observed": observed,
+            "expected_proportions": result.expected_proportions,
+            "expected_counts": result.expected_counts,
+            "chi_square": result.chi_square,
+            "degrees_of_freedom": result.degrees_of_freedom,
+            "p_value": result.p_value, "alpha": result.alpha,
+            "mismatch": result.mismatch, "verdict": result.verdict()}
+
+
 def experiment_counts(conn: sqlite3.Connection,
                       metric_event: str = "activate") -> dict:
     """Per-variant denominators/numerators for the A/B test.

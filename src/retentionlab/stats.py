@@ -14,7 +14,10 @@ a delta-method test for ratio metrics (purchases per session and
 friends), whose variance is not a proportion's variance, and
 Lan-DeMets alpha-spending sequential boundaries (O'Brien-Fleming and
 Pocock spending functions), so a test that must be monitored while it
-runs can peek without inflating its false-positive rate.
+runs can peek without inflating its false-positive rate, and a
+chi-square sample-ratio-mismatch (SRM) check on the assignment counts
+themselves, because a split that is not the split the experiment was
+configured with invalidates every result downstream of it.
 """
 
 from __future__ import annotations
@@ -529,6 +532,138 @@ def sequential_boundaries(information_fractions: list[float],
             nominal_p=2 * (1 - norm_cdf(boundary_z))))
         t_prev, spent_prev = t, spent
     return boundaries
+
+
+def chi_square_sf(x: float, df: int) -> float:
+    """Survival function P(X > x) for a chi-square variable.
+
+    This is the regularized upper incomplete gamma Q(df/2, x/2),
+    computed from scratch: a series expansion for the lower function
+    when x < df/2 + 1 (then Q = 1 - P), and a continued fraction for
+    the upper function otherwise — the standard Numerical Recipes
+    split, which keeps each expansion in the region where it
+    converges quickly. ``math.lgamma`` supplies log Gamma(a).
+    """
+    if df < 1:
+        raise ValueError("df must be >= 1")
+    if x < 0:
+        raise ValueError("x must be >= 0")
+    if x == 0:
+        return 1.0
+    a, xx = df / 2, x / 2
+    log_factor = -xx + a * math.log(xx) - math.lgamma(a)
+    if xx < a + 1:
+        # Series for P(a, xx); Q = 1 - P.
+        term = total = 1.0 / a
+        for n in range(1, 1000):
+            term *= xx / (a + n)
+            total += term
+            if abs(term) < abs(total) * 1e-15:
+                break
+        return 1.0 - total * math.exp(log_factor)
+    # Continued fraction (modified Lentz) for Q(a, xx) directly.
+    tiny = 1e-300
+    b = xx + 1 - a
+    c, d = 1.0 / tiny, 1.0 / b
+    h = d
+    for i in range(1, 1000):
+        an = -i * (i - a)
+        b += 2
+        d = an * d + b
+        if abs(d) < tiny:
+            d = tiny
+        c = b + an / c
+        if abs(c) < tiny:
+            c = tiny
+        d = 1.0 / d
+        delta = d * c
+        h *= delta
+        if abs(delta - 1) < 1e-15:
+            break
+    return math.exp(log_factor) * h
+
+
+@dataclass
+class SRMResult:
+    observed: list[int]
+    expected_proportions: list[float]
+    expected_counts: list[float]
+    chi_square: float
+    degrees_of_freedom: int
+    p_value: float
+    alpha: float
+    mismatch: bool                # p_value < alpha
+
+    def verdict(self) -> str:
+        if self.mismatch:
+            return (f"Sample ratio mismatch: the assignment split differs "
+                    f"from the configured split (chi2="
+                    f"{self.chi_square:.2f}, df={self.degrees_of_freedom}, "
+                    f"p={self.p_value:.4g} < alpha={self.alpha}). Do not "
+                    f"trust this experiment's results until the "
+                    f"randomisation is fixed.")
+        return (f"No sample ratio mismatch: the assignment split is "
+                f"consistent with the configured split (chi2="
+                f"{self.chi_square:.2f}, df={self.degrees_of_freedom}, "
+                f"p={self.p_value:.4g} >= alpha={self.alpha}).")
+
+
+def sample_ratio_mismatch(observed: list[int],
+                          expected_proportions: list[float] | None = None,
+                          alpha: float = 0.001) -> SRMResult:
+    """Chi-square sample-ratio-mismatch (SRM) check on assignment counts.
+
+    An experiment configured for a 50/50 split that actually assigns
+    55/45 is not a slightly uneven experiment — it is evidence the
+    randomisation (or the logging of it) is broken, and broken
+    randomisation biases every metric computed from the assignment.
+    Experimentation platforms therefore check the observed counts
+    against the configured proportions *before* reading any result:
+    chi2 = sum((O - E)^2 / E) over the groups, with E = total *
+    configured proportion and df = groups - 1, tested with
+    ``chi_square_sf``.
+
+    The default alpha is 0.001, deliberately far stricter than the
+    0.05 used for effect tests: this is a data-quality alarm, not an
+    effect claim, assignment counts are large (so trivial imbalances
+    clear 0.05 easily), and the alarm gates every other result — a
+    false alarm costs an investigation, a missed SRM costs a wrong
+    ship decision. A non-flag is consistency with the configured
+    split, never proof the randomisation is correct.
+
+    Expected counts under 5 make the chi-square approximation
+    unreliable, so they are refused rather than reported with a
+    p-value the approximation cannot support.
+    """
+    if len(observed) < 2:
+        raise ValueError("need at least 2 groups")
+    if any(not isinstance(n, int) or isinstance(n, bool) or n < 0
+           for n in observed):
+        raise ValueError("observed counts must be non-negative integers")
+    total = sum(observed)
+    if total == 0:
+        raise ValueError("observed counts must not all be zero")
+    if not 0 < alpha < 1:
+        raise ValueError("alpha must be in (0, 1)")
+    proportions = (list(expected_proportions) if expected_proportions
+                   is not None else [1.0 / len(observed)] * len(observed))
+    if len(proportions) != len(observed):
+        raise ValueError("expected proportions must match the group count")
+    if any(p <= 0 for p in proportions) \
+            or not math.isclose(sum(proportions), 1.0, rel_tol=0, abs_tol=1e-9):
+        raise ValueError("expected proportions must be positive and sum to 1")
+    expected = [total * p for p in proportions]
+    if any(e < 5 for e in expected):
+        raise ValueError("expected counts under 5 make the chi-square "
+                         "approximation unreliable")
+    chi2 = sum((o - e) ** 2 / e for o, e in zip(observed, expected))
+    df = len(observed) - 1
+    p_value = chi_square_sf(chi2, df)
+    return SRMResult(observed=list(observed),
+                     expected_proportions=proportions,
+                     expected_counts=expected, chi_square=chi2,
+                     degrees_of_freedom=df, p_value=p_value, alpha=alpha,
+                     mismatch=p_value < alpha)
 
 
 @dataclass

@@ -238,6 +238,41 @@ stronger correctness story than unverifiable real data.
   `GET /metrics/daily-activity` and built from the CLI with
   `python -m retentionlab build-daily --db <file>`.
 
+## Sample ratio mismatch — the randomisation check (added after the sequential boundaries)
+
+- **Why it gates everything else:** every A/B number in this project
+  assumes users were randomised as configured (here, 50/50). If the
+  observed split is far from the configured one, the randomisation —
+  or the logging of it — is broken, and broken randomisation biases
+  every downstream metric in a direction nobody can sign. Checking
+  the split is therefore the first thing an experimentation platform
+  does, before any effect is read.
+- **The test:** chi-square goodness of fit over the assignment
+  counts, chi2 = sum((O − E)^2 / E) with E from the *configured*
+  proportions (never fitted from the observed counts — that would
+  pass by construction), df = groups − 1. The p-value needs the
+  chi-square survival function, implemented from scratch in
+  `stats.chi_square_sf` as the regularized upper incomplete gamma
+  (series below the crossover, continued fraction above it), pinned
+  to published percentiles (df=1: 3.841 → 0.05; df=5: 11.070 → 0.05;
+  df=2 is exactly exp(−x/2)).
+- **Why alpha = 0.001, not 0.05:** SRM is a data-quality alarm, not
+  an effect claim. Assignment counts are in the thousands, so a
+  trivial, harmless imbalance clears 0.05 easily — the tests show a
+  540/460 split flags at 0.05 but not at 0.001, while a genuinely
+  broken 600/400 split (chi2 = 40) flags at either. A false alarm
+  costs an investigation; a missed SRM costs a wrong ship decision,
+  so the alarm is set strict.
+- **Honest edges:** expected counts under 5 are refused (the
+  chi-square approximation cannot support a p-value there), and a
+  pass means only "counts consistent with the configuration" — a bug
+  that swaps variant labels after assignment leaves the counts
+  perfect and this check blind. It is one gate, not a proof.
+- **On the demo data** (seed 42): A 1,986 / B 2,013 against 1,999.5
+  expected each — chi2 = 0.18, p = 0.67, no mismatch. Served at
+  `GET /metrics/experiment-srm`, in the CLI report ahead of the
+  sequential plan, and on the dashboard.
+
 ## What I would do next at scale
 
 dbt models + Airflow scheduling (the in-project incremental model above

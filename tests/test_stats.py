@@ -285,6 +285,76 @@ def test_sequential_decision_crossing_and_completion():
     assert not done.stopped and done.completed
 
 
+from retentionlab.stats import chi_square_sf, sample_ratio_mismatch
+
+
+def test_chi_square_sf_known_values():
+    # df=2 is exponential: sf(x) = exp(-x/2) exactly.
+    assert chi_square_sf(4.0, 2) == pytest.approx(math.exp(-2.0))
+    assert chi_square_sf(0.0, 3) == 1.0
+    # df=1: sf(x) = 2 * (1 - Phi(sqrt(x))); the 95th percentile is 3.841.
+    assert chi_square_sf(3.841, 1) == pytest.approx(0.05, abs=0.001)
+    # Published percentile: df=5, 95th percentile is 11.070.
+    assert chi_square_sf(11.070, 5) == pytest.approx(0.05, abs=0.001)
+    with pytest.raises(ValueError):
+        chi_square_sf(-1.0, 2)
+    with pytest.raises(ValueError):
+        chi_square_sf(1.0, 0)
+
+
+def test_srm_perfect_split_and_hand_computed():
+    r = sample_ratio_mismatch([1000, 1000])
+    assert r.chi_square == pytest.approx(0.0)
+    assert r.p_value == pytest.approx(1.0)
+    assert not r.mismatch
+    # (90-100)^2/100 + (110-100)^2/100 = 2.0; df=1 p = 2*(1-Phi(sqrt 2)).
+    r = sample_ratio_mismatch([90, 110])
+    assert r.chi_square == pytest.approx(2.0)
+    assert r.p_value == pytest.approx(2 * (1 - norm_cdf(math.sqrt(2))),
+                                      abs=1e-9)
+    assert r.expected_counts == pytest.approx([100.0, 100.0])
+    assert not r.mismatch
+
+
+def test_srm_detects_broken_split_and_respects_alpha():
+    # 600/400 against a configured 50/50: chi2 = 40, p ~ 2.5e-10.
+    r = sample_ratio_mismatch([600, 400])
+    assert r.chi_square == pytest.approx(40.0)
+    assert r.mismatch
+    # A milder imbalance flags at 0.05 but not at the stricter SRM
+    # default — the threshold choice is part of the check's meaning.
+    mild = sample_ratio_mismatch([540, 460], alpha=0.05)
+    assert mild.mismatch
+    assert not sample_ratio_mismatch([540, 460]).mismatch
+
+
+def test_srm_unequal_configured_split():
+    # Configured 80/20, observed close to it: no mismatch, and the
+    # expected counts follow the configuration, not the observation.
+    r = sample_ratio_mismatch([810, 190], [0.8, 0.2])
+    assert r.expected_counts == pytest.approx([800.0, 200.0])
+    assert not r.mismatch
+    # The same counts against a (wrong) 50/50 configuration must flag.
+    assert sample_ratio_mismatch([810, 190]).mismatch
+
+
+def test_srm_invalid_inputs_raise():
+    with pytest.raises(ValueError):
+        sample_ratio_mismatch([100])
+    with pytest.raises(ValueError):
+        sample_ratio_mismatch([0, 0])
+    with pytest.raises(ValueError):
+        sample_ratio_mismatch([-5, 105])
+    with pytest.raises(ValueError):
+        sample_ratio_mismatch([50, 50], [0.5, 0.4])  # does not sum to 1
+    with pytest.raises(ValueError):
+        sample_ratio_mismatch([50, 50], [1.0])  # wrong group count
+    with pytest.raises(ValueError):
+        sample_ratio_mismatch([2, 2])  # expected counts under 5
+    with pytest.raises(ValueError):
+        sample_ratio_mismatch([50, 50], alpha=1.0)
+
+
 def test_sequential_invalid_inputs_raise():
     with pytest.raises(ValueError):
         alpha_spending(0.0)

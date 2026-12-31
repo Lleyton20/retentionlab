@@ -79,6 +79,28 @@ def test_experiment_sequential_endpoint():
         "/metrics/experiment-sequential?spending=nope").status_code == 422
 
 
+def test_experiment_srm_endpoint():
+    body = client.get("/metrics/experiment-srm").json()
+    assert body["variants"] == ["A", "B"]
+    assert body["expected_proportions"] == [0.5, 0.5]
+    total = sum(body["observed"])
+    assert total > 0
+    assert body["expected_counts"] == pytest.approx([total / 2, total / 2])
+    # Hand-check the statistic from the returned counts.
+    chi2 = sum((o - total / 2) ** 2 / (total / 2) for o in body["observed"])
+    assert body["chi_square"] == pytest.approx(chi2)
+    assert body["degrees_of_freedom"] == 1
+    assert body["alpha"] == 0.001
+    # The seeded generator randomises 50/50, so no mismatch is expected
+    # at the strict SRM threshold, and the counts reconcile with the
+    # experiment endpoint's denominators.
+    assert body["mismatch"] is False
+    exp = client.get("/metrics/experiment").json()
+    assert body["observed"] == [exp["counts"]["A"]["assigned"],
+                                exp["counts"]["B"]["assigned"]]
+    assert "mismatch" in body["verdict"].lower()
+
+
 def test_experiment_ratio_endpoint():
     body = client.get("/metrics/experiment-ratio").json()
     assert body["numerator_event"] == "purchase"
